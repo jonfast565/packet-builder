@@ -5,7 +5,7 @@ use super::encode::Encoder;
 use super::naming::{Types, ident, scalar_type};
 use crate::generators::common::union::variant_name;
 use crate::generators::common::{Out, StepEmitter, magic_literal, member_category, param_var};
-use crate::ir::{Arm, Module, Packet, Union};
+use crate::ir::{Arm, Module, Packet, Union, ValueType};
 
 /// A Rust enum with one variant per arm.
 pub fn emit_union(out: &mut Out, u: &Union, types: &Types) {
@@ -43,6 +43,29 @@ pub fn arm_type(arm: &Arm, types: &Types) -> Option<String> {
         (None, _) => None,
         (Some(_), true) => Some(types.bytes().into()),
         (Some(t), false) => Some(types.elem(t)),
+    }
+}
+
+/// `<field>_kind()` and `set_<field>_kind()` for each open member tagged with a category:
+/// the raw value stays in the field; the accessor names it when the category does.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for m in &p.members {
+        let Some(cat) = member_category(m).and_then(|c| module.categories.iter().find(|x| x.name == c)) else { continue };
+        if cat.flags || m.array.is_some() || !matches!(m.ty, ValueType::Int { .. }) {
+            continue;
+        }
+        let (field, kind, repr) = (ident(&m.name), ident(&cat.name), scalar_type(&cat.ty));
+        let stem = field.trim_start_matches("r#");
+        out.line(format!("/// The [`{}`] value in `{}`, if the category names it.", kind, field));
+        out.open(format!("pub fn {}_kind(&self) -> Option<{}> {{", stem, kind));
+        out.line(format!("{}::from_number(self.{} as {})", kind, field, repr));
+        out.close("}");
+        out.line("");
+        out.line(format!("/// Store `kind` in `{}`.", field));
+        out.open(format!("pub fn set_{}_kind(&mut self, kind: {}) {{", stem, kind));
+        out.line(format!("self.{} = kind.number() as {};", field, scalar_type(&m.ty)));
+        out.close("}");
+        out.line("");
     }
 }
 
@@ -87,6 +110,7 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types) {
     };
 
     out.open(format!("impl{} {}{} {{", g, name, g));
+    emit_category_accessors(out, module, p);
 
     // Zero-copy values borrow the input for 'a.
     let (data_ty, reader_ty) = if g.is_empty() { ("&[u8]", "PbReader") } else { ("&'a [u8]", "PbReader<'a>") };

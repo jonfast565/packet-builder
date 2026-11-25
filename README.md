@@ -867,7 +867,9 @@ as bits of one word.
 for a value already listed becomes an associated constant (`Channel::Alias`).
 A named range also converts to its parent (`From`) and back (`TryFrom`), and a
 `flags` category gets `<Name>Set`, a word of its bits that keeps the bits it
-does not name (`contains`, `with`, `without`, `set`, `flags()`).
+does not name (`contains`, `with`, `without`, `set`, `flags()`). A packet field
+tagged `: Category` keeps the raw integer and gains `<field>_kind()` (the member,
+if the category names the value) and `set_<field>_kind()`.
 
 ### Validation
 
