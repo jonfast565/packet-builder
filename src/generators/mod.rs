@@ -5,6 +5,7 @@ pub mod ada;
 pub mod c;
 pub mod cobol;
 pub mod common;
+pub mod cpp;
 pub mod csharp;
 pub mod fortran;
 pub mod go;
@@ -32,6 +33,7 @@ pub trait Backend {
 pub fn backend(lang: Language) -> &'static dyn Backend {
     match lang {
         Language::C => &c::CGenerator,
+        Language::Cpp => &cpp::CppGenerator,
         Language::Rust => &rust::RustGenerator,
         Language::Zig => &zig::ZigGenerator,
         Language::CSharp => &csharp::CSharpGenerator,

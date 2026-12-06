@@ -50,6 +50,7 @@
 pub mod ada;
 pub mod c;
 pub mod cobol;
+pub mod cpp;
 pub mod csharp;
 pub mod fortran;
 pub mod go;

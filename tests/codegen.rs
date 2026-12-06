@@ -16,6 +16,11 @@ fn c_parsers_work() {
 }
 
 #[test]
+fn cpp_parsers_work() {
+    harness::run_target(&harness::cpp::CppTarget);
+}
+
+#[test]
 fn go_parsers_work() {
     harness::run_target(&harness::go::GoTarget);
 }

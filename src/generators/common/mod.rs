@@ -1,6 +1,7 @@
 //! Pieces shared by every backend.
 //!
 //! - [`options`] — [`GenOptions`].
+//! - [`boxes`] — which by-value components are stored out of line.
 //! - [`consts`] — the [`ConstEmitter`] template for named constants.
 //! - [`out`] — the indented output buffer.
 //! - [`expr`] — the expression walker and the [`ExprLang`] hooks.
@@ -10,6 +11,7 @@
 //! - [`union`] — arm tests and names for tagged unions.
 //! - [`lua`] — expressions, literals and the runtime core of both Lua generators.
 
+pub mod boxes;
 pub mod buffers;
 pub mod consts;
 pub mod dialect;
@@ -45,6 +47,7 @@ pub fn runtime_source(text: &str, versioned: bool) -> String {
     out
 }
 
+pub use boxes::Boxes;
 pub use consts::{ConstEmitter, const_pascal, member_category};
 pub use dialect::{Dialect, Scope, param_var};
 pub use expr::{ExprLang, Mode, cmp_symbol, emit_expr, mark_var};

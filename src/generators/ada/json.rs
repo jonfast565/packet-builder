@@ -4,7 +4,7 @@
 use super::encode::unboxed;
 use super::locals::{Locals, body};
 use super::naming::{ada_string, arm_literal, ident, type_name};
-use super::types::Boxes;
+use crate::generators::common::Boxes;
 use crate::generators::common::Out;
 use crate::ir::{Packet, Union, ValueType};
 

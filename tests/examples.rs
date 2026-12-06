@@ -107,3 +107,40 @@ fn rust_p3_demo() {
     assert!(out.contains("type 0x20 tx 0x10 crc 0x6a0a"), "{}", out);
     assert!(out.contains("DATA Dd: 14 atoms, screen name someguy"), "{}", out);
 }
+
+#[test]
+fn cpp_examples_compile() {
+    let Some(cxx) = ["clang++", "g++"].into_iter().find(|c| harness::which(c).is_some()) else {
+        eprintln!("skipping: no C++ compiler found");
+        return;
+    };
+    let dir = harness::work_dir("cpp", "examples");
+    let mut specs: Vec<_> = fs::read_dir("examples")
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "packet"))
+        .collect();
+    specs.sort();
+    for spec in specs {
+        let stem = spec.file_stem().unwrap().to_string_lossy().replace('-', "_");
+        let sub = dir.join(&stem);
+        fs::create_dir_all(&sub).unwrap();
+        let module = packet_builder::compile_file(&spec).unwrap();
+        let code = packet_builder::generate_module(&module, Language::Cpp, &GenOptions::default());
+        fs::write(sub.join("packets.hpp"), code).unwrap();
+        fs::write(sub.join("unit.cpp"), "#include \"packets.hpp\"\n").unwrap();
+        harness::run(
+            Command::new(cxx).current_dir(&sub).args([
+                "-std=c++20",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic",
+                "-fsyntax-only",
+                "unit.cpp",
+            ]),
+            &format!("c++ {}", stem),
+        )
+        .unwrap();
+    }
+}

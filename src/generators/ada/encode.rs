@@ -4,7 +4,7 @@ use super::decode::{arm_test, call_args};
 use super::expr::store_value;
 use super::locals::Locals;
 use super::naming::{Ada, ada_string, arm_literal, byte_list, calc_var, ident, scalar_type};
-use super::types::Boxes;
+use crate::generators::common::Boxes;
 use crate::generators::common::union::{mismatch_message, uses_selector};
 use crate::generators::common::{Dialect, Mode, Out, PREFIX_LEN, Scope, StepEmitter, mark_var, mask};
 use crate::ir::{Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, StrMode, TExpr, TextEncoding, ValueType};

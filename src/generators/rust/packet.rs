@@ -50,7 +50,9 @@ pub fn arm_type(arm: &Arm, types: &Types) -> Option<String> {
 /// the raw value stays in the field; the accessor names it when the category does.
 fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
     for m in &p.members {
-        let Some(cat) = member_category(m).and_then(|c| module.categories.iter().find(|x| x.name == c)) else { continue };
+        let Some(cat) = member_category(m).and_then(|c| module.categories.iter().find(|x| x.name == c)) else {
+            continue;
+        };
         if cat.flags || m.array.is_some() || !matches!(m.ty, ValueType::Int { .. }) {
             continue;
         }

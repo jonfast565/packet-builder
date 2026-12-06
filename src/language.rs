@@ -4,6 +4,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     C,
+    Cpp,
     Rust,
     Zig,
     CSharp,
@@ -20,8 +21,9 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Language; 14] = [
+    pub const ALL: [Language; 15] = [
         Language::C,
+        Language::Cpp,
         Language::Rust,
         Language::Zig,
         Language::CSharp,
@@ -40,6 +42,7 @@ impl Language {
     pub fn from_name(name: &str) -> Option<Language> {
         Some(match name.to_ascii_lowercase().as_str() {
             "c" => Language::C,
+            "cpp" | "c++" | "cxx" | "hpp" => Language::Cpp,
             "rust" | "rs" => Language::Rust,
             "zig" => Language::Zig,
             "net" | "csharp" | "cs" | "c#" => Language::CSharp,
@@ -60,6 +63,7 @@ impl Language {
     pub fn name(&self) -> &'static str {
         match self {
             Language::C => "c",
+            Language::Cpp => "cpp",
             Language::Rust => "rust",
             Language::Zig => "zig",
             Language::CSharp => "csharp",
@@ -80,6 +84,7 @@ impl Language {
     pub fn extension(&self) -> &'static str {
         match self {
             Language::C => "h",
+            Language::Cpp => "hpp",
             Language::Rust => "rs",
             Language::Zig => "zig",
             Language::CSharp => "cs",

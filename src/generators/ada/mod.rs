@@ -18,10 +18,10 @@ mod types;
 pub use naming::{ident, type_name, unit_name};
 
 use crate::generators::Backend;
+use crate::generators::common::Boxes;
 use crate::generators::common::{ConstEmitter, GenOptions, Out, const_pascal, runtime_source};
 use crate::ir::{Category, Constant, Module};
 use naming::scalar_type;
-use types::Boxes;
 
 pub struct AdaGenerator;
 

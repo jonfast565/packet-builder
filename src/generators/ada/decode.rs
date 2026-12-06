@@ -3,7 +3,7 @@
 use super::expr::{last_var, store_value};
 use super::locals::Locals;
 use super::naming::{Ada, ada_string, arm_literal, byte_list, ident, type_name};
-use super::types::Boxes;
+use crate::generators::common::Boxes;
 use crate::generators::common::{Dialect, Mode, Out, PREFIX_LEN, Scope, StepEmitter, mark_var, mask};
 use crate::ir::{
     Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, StrMode, TExpr, TextEncoding, Ty, ValueType,

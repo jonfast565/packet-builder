@@ -39,7 +39,9 @@ pub fn emit(out: &mut Out, cat: &Category, all: &[Category]) {
     let repr = scalar_type(&cat.ty);
     let (variants, aliases) = split_aliases(cat);
     match &cat.parent {
-        Some(parent) => out.line(format!("/// Named `{}` values: the [`{}`] values it takes.", cat.name, ident(parent))),
+        Some(parent) => {
+            out.line(format!("/// Named `{}` values: the [`{}`] values it takes.", cat.name, ident(parent)))
+        }
         None => out.line(format!("/// Named `{}` values.", cat.name)),
     }
     out.line("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]");

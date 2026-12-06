@@ -332,24 +332,20 @@ impl ConstTable {
                 let mut picked = Vec::new();
                 for (name, span) in names {
                     match from.members.iter().find(|m| &m.name == name) {
-                        Some(m) if picked.iter().any(|p: &Constant| p.name == m.name) => diags.push(
-                            Diagnostic::new(format!("`{}` is named more than once in `{}`", name, decl.name), *span),
-                        ),
-                        Some(m) => picked.push(m.clone()),
-                        None => diags.push(Diagnostic::new(
-                            format!("category `{}` has no constant `{}`", parent, name),
+                        Some(m) if picked.iter().any(|p: &Constant| p.name == m.name) => diags.push(Diagnostic::new(
+                            format!("`{}` is named more than once in `{}`", name, decl.name),
                             *span,
                         )),
+                        Some(m) => picked.push(m.clone()),
+                        None => diags
+                            .push(Diagnostic::new(format!("category `{}` has no constant `{}`", parent, name), *span)),
                     }
                 }
                 picked
             }
         };
         if members.is_empty() {
-            diags.push(Diagnostic::new(
-                format!("`{}` takes none of `{}`'s members", decl.name, parent),
-                decl.span,
-            ));
+            diags.push(Diagnostic::new(format!("`{}` takes none of `{}`'s members", decl.name, parent), decl.span));
             return None;
         }
         Some(Category {

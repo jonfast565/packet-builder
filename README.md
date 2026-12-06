@@ -17,6 +17,7 @@ already uses, and packet-builder generates a decoder and encoder for
 | Lua | one module (`<package>.lua`) for Lua 5.3 to 5.5, no C modules | `lua` (or `$LUA`) |
 | Java     | one class (`<Package>.java`, Java 17) with nested static classes, `java.base` only | `javac --release 17 -Xlint:all -Werror`, `java` |
 | Swift    | one file (`<package>.swift`, Swift 5.9+), Foundation only | `swiftc -swift-version 5` |
+| C++      | one header (`<package>.hpp`, C++20, `#pragma once`), standard library only; no exceptions, no macros | `clang++ -std=c++20 -Wall -Wextra -Werror -pedantic` with ASan + UBSan, and an allocation-counting `operator new` |
 | Fortran  | one module (`<package>.f90`, Fortran 2008), intrinsic modules only | `gfortran -std=f2008 -fcheck=all` |
 | Ada      | one file (`<package>.ada`, Ada 2012) holding the package spec and body, standard library only; `gnatchop` splits it into `<package>.ads` and `<package>.adb` | `gnatchop`, then `gnatmake -gnat2012` (`$GNATMAKE` overrides) |
 | COBOL    | one source file (`<package>.cob`, free format) for GnuCOBOL 3.x: a main program that reads a `.dat` file of packets, the runtime and the programs of every packet (see [COBOL](#cobol)) | `cobc -free -x` |
@@ -419,6 +420,7 @@ Each union becomes a type named after the packet and field (`MessageBody`):
 | Lua | table with `kind` (the arm's name) and `value` | `m.body.kind == "pair"`, `m.body.value.a`; build with `packets.MessageBody.new("pair", packets.Pair.new({ a = 1, b = 2 }))` |
 | Java | abstract static class with a final subclass per arm holding `value` | `if (m.body instanceof MessageBody.Pair pr) ... pr.value.a` |
 | Swift | `enum MessageBody { case text([UInt8]), number(UInt32), pair(Pair), ping, other([UInt8]) }` | `if case .pair(let p) = m.body { ... p.a }` |
+| C++ | `std::variant` of one struct per arm holding `value` (`MessageBody_Pair`) | `if (auto* p = std::get_if<MessageBody_Pair>(&m.body)) ... p->value.a` |
 | Fortran | derived type `MessageBody` with `pb_arm` (one of `MessageBody_text`, ...) and a component per arm (packets `allocatable`) | `if (m%body%pb_arm == MessageBody_pair) ... m%body%pair%a` |
 | Ada | variant record `MessageBody (Kind : MessageBody_Kind := MessageBody_Text)` with a component per arm | `if M.Body_F.Kind = MessageBody_Pair then ... M.Body_F.Pair.A`; build with `MessageBody'(Kind => MessageBody_Pair, Pair => X)` |
 | COBOL | group with `-K` (the arm's index) and one item per arm (`-A0`, `-A1`, ...) | `IF F3-BODY-K = 2 ... F3-BODY-A2`; bytes arms are `-A1-P` (pointer) and `-A1-N` (length) |
@@ -612,6 +614,7 @@ packet Frame be {
 | Lua | `P.decode(data, v)`, `P.encode(p, v)`, `P.try_decode(data, v)` (after any packet parameters) |
 | Java | `P.decode(data, v)`, `p.encode(v)`, `P.tryDecode(data, v)` |
 | Swift | `P.decode(data, version: v)`, `p.encode(version: v)`, `P.tryDecode(data, version: v)`; or `reader.setVersion(v, min, latest)` |
+| C++ | `P::decode_v(data, v)`, `p.encode_v(v)`, `P::try_decode_v(data, v)`; or `reader.set_version(v, min, latest)` |
 | Fortran | `call P_decode(p, data, err, pb_version=v)`, `call P_encode(p, out, err, pb_version=v)`, `call P_try_decode(data, p, n, err, pb_version=v)` |
 | Ada | `Decode (Data, Version => V)`, `Encode (P, Version => V)`, `Try_Decode (Data, P, N, Version => V)` |
 | COBOL | `MOVE v TO PB-A1`, the packet's first and latest versions to `PB-A2`, `PB-A3`, `CALL "PB-SETVER"` after `PB-RINIT` / `PB-WINIT`; `@v` on a `.dat` line |
@@ -891,7 +894,7 @@ packet Flap be {
 ```
 
 * `== value` declares a magic value. Members with one start out holding
-  it (struct defaults in Rust, Python, C#, Zig, Swift; `P_init()` in C; `NewP()` in
+  it (struct defaults in Rust, Python, C#, Zig, Swift; member initializers in C++; `P_init()` in C; `NewP()` in
   Go; the constructor in Pascal; field initializers in TypeScript; `P.new()` in Lua; field initializers in Java; component defaults in Fortran; record defaults in Ada), so building a packet only takes the fields that vary.
 * `in lo..hi` and `== value` take constant expressions that must fit the
   field. Checks apply to single integer fields and bitfield members.
@@ -947,13 +950,14 @@ with parameters takes them as extra arguments to each of these.
 | Lua | `P.decode(data)`, `P.decode_from(reader)`; `P.decode_safe(data)` returns `nil, err` instead of raising | `P.encode(p)` (or `p:encode()`), `P.encode_to(p, writer)`; `P.encode_safe(p)` | raises a `PbError` table with `error`; catch it with `pcall` |
 | Java | `P.decode(data)`, `P.decodeFrom(new PbReader(data))` | `p.encode()`, `p.encodeTo(w)` | throws `PbException` (unchecked) |
 | Swift | `try P.decode(data)`, `try P.decodeFrom(PbReader(data))` | `try p.encode()`, `try p.encodeTo(writer)` | throws `PbError` |
+| C++ | `P::decode(data)`, `P::decode_from(reader)` (`pb::Result<P>`) | `p.encode()` (`pb::Result<std::vector<std::byte>>`), `p.encode(writer)` into a caller's `pb::Writer` (a fixed span; a full buffer is a `range` error) | `pb::Result<T>`: no exceptions |
 | Fortran | `call P_decode(p, data, err)`, `call P_decode_from(p, reader)` (allocatables free themselves) | `call P_encode(p, out, err)`, `call P_encode_to(p, writer)` | `err%kind` (`type(pb_error)`); the reader's or writer's `%e` |
 | Ada | `P : T := Decode (Data)` (overloaded on the result type: `T'(Decode (Data))`), `Decode_From (R'Access)`; values are records whose packet arrays free themselves | `Encode (P)` (a `Pb_Byte_Array`), `Encode_To (P, W'Access)` | raises `Pb_Error` (and nothing else); details in `Last_Error` |
 | COBOL | bytes in `PB-IN`, count in `PB-LEN`, `CALL "PB-RINIT"`, then `CALL "P2-IPV4-DEC" USING rec`; release with `P2-IPV4-FREE` | `CALL "PB-WINIT"`, `CALL "P2-IPV4-ENC" USING rec`, `CALL "PB-WFINISH"`: `PB-WLEN` bytes in `PB-OUT` | `PB-RC` (0 or the kind), `PB-EMSG`, `PB-EPATH` |
 
 Every packet and union also gets a **JSON dump** (`to_json()` in Rust and
 Python, `ToJSON()` in Go, `ToJson()` in C#, `P_to_json(&p)` in C (a
-malloc'ed string), `p.toJson(writer)` in Zig, `p.ToJson` in Pascal, `p.toJson()` in TypeScript, `P.to_json(p)` in Lua, `p.toJson()` in Java, `p.toJson()` in Swift, `P_to_json(p)` in Fortran, `To_Json (P)` in Ada, `P2-IPV4-JSON` in COBOL (to standard output)): integers are numbers, byte
+malloc'ed string), `p.toJson(writer)` in Zig, `p.ToJson` in Pascal, `p.toJson()` in TypeScript, `P.to_json(p)` in Lua, `p.toJson()` in Java, `p.toJson()` in Swift, `p.to_json()` in C++, `P_to_json(p)` in Fortran, `To_Json (P)` in Ada, `P2-IPV4-JSON` in COBOL (to standard output)): integers are numbers, byte
 buffers hex strings, unions `{"kind": arm, "value": ...}`.
 
 ### Streams
@@ -974,6 +978,7 @@ parameters can be decoded from a buffer that may end mid-packet:
 | Lua | `P.try_decode(data)`: `p, used` or `nil, needed` | `P.frame_len(data)`: size or `nil` |
 | Java | `P.tryDecode(data)`: a `PbStatus` with `isDone()`, `value()`, `consumed()`, `needed()` | `P.frameLen(data)`: an `OptionalInt` |
 | Swift | `try P.tryDecode(data)`: `.done(p, used)` or `.incomplete(needed)` | `try P.frameLen(data)`: size or `nil` |
+| C++ | `P::try_decode(data)`: a `pb::Progress<P>`, `pb::Done` (value, used) or `pb::Incomplete` (needed) | `P::frame_len(data)`: size or `std::nullopt` |
 | Fortran | `call P_try_decode(data, p, n, err)`: `err%kind` `PB_OK` (n = bytes taken) or `PB_INCOMPLETE` (n = bytes needed) | `call P_frame_len(data, n, err)`: `PB_INCOMPLETE` until the header is there |
 | Ada | `Try_Decode (Data, P, N)`: True (N = bytes taken) or False (N = bytes needed) | `T_Frame_Len (Data, Size)`: False until the header is there |
 | COBOL | `P2-IPV4-DEC`: `PB-RC` = 1 (incomplete) with `PB-ENEED` bits still needed, else `PB-POS` bits taken | `P2-IPV4-FRAME`: `PB-FRC` = 0 and `PB-FLEN`, 1 until the header is there |
@@ -1001,6 +1006,7 @@ instead of copying it; the input must then outlive the value:
 | Lua | strings, which are immutable and shared (the option changes nothing) | strings |
 | Java | read-only `java.nio.ByteBuffer` views of the input (otherwise copied `byte[]`) | copied |
 | Swift | `ArraySlice<UInt8>`s sharing the input's storage | copied |
+| C++ | `std::span<const std::byte>` and `std::string_view` over the input | copied (`std::vector`, `std::string`) |
 | Fortran | copied (allocatable `integer(int8)` arrays; the option changes nothing) | copied |
 | Ada | copied (`Pb_Bytes` vectors; the option changes nothing) | copied (`Unbounded_String`) |
 | COBOL | pointers into `PB-IN`; `-FREE` leaves them | copied |
@@ -1114,6 +1120,7 @@ says how many bytes it read.
 | Lua | `PbSource.new(len, page, function(off, n) ... end)` (returns the bytes) | `PbSource.from_file(f)` | `PbReader.from_source(src)` |
 | Java | `new PbSource(len, page, (off, buf) -> ...)` | `PbSource.fromChannel(ch)` | `new PbReader(src)` |
 | Swift | `PbSource(count:page:fetch:)` | `PbSource(file: FileHandle)` | `PbReader(source: src)` |
+| C++ | `pb::Source(len, page, fetch)` (fetch returns an error message or `nullptr`) | `pb::Source::open(FILE*)` | `pb::Reader(src)` |
 | Fortran | `type(pb_source)` with a `fetch` procedure pointer and `ctx` | `pb_source_open(src, path, iostat)` | `pb_reader_from_source(r, src)` |
 | Ada | a type derived from `Pb_Source` overriding `Pb_Fetch`, then `Pb_Open` | — | `Pb_Init (R, Src)` |
 | COBOL | `PB-SOPEN` with a fetch program named in `PB-SFETCH` (at most 65537 bytes) | `PB-SFILE` (`PB-SF-PATH`) | `PB-RINIT` |
@@ -1234,6 +1241,7 @@ Every error has a **kind**, the **path** of the field it happened in
 | Lua | `e.kind` (`"incomplete"`, ...) | `e.path`, `e.bit`, `e.needed`; `tostring(e)` shows the path and message |
 | Java | `e.kind()` (`PbErrorKind.INCOMPLETE`, ...) | `e.path()`, `e.bitOffset()`, `e.neededBits()` |
 | Swift | `e.kind` (`.incomplete`, ...) | `e.path`, `e.bitOffset`, `e.neededBits`; `description` shows all three |
+| C++ | `pb::Result<T>` / `pb::Status`: `r.error().kind` (`pb::ErrorKind::incomplete`, ...) | `.path` (fixed capacity), `.bit_offset`, `.needed_bits`, `.message`, `to_string()` |
 | Fortran | `err%kind` (`PB_INCOMPLETE`, ...; `PB_OK` when none) | `err%path`, `err%bit_offset`, `err%needed_bits`; `err%message` (path, reason and bit offset) |
 | Ada | after `Pb_Error`: `Last_Error.Kind` (`Pb_Incomplete`, ...) | `Last_Error.Path`, `.Bit_Offset`, `.Needed_Bits`, `.Message` (one record for the whole program: not task-safe) |
 | COBOL | `PB-RC`: 1 incomplete, 2 invalid, 3 range, 4 other, 5 text, 6 mismatch, 7 constraint | `PB-EPATH` (`PB-EPLEN` characters), `PB-EBIT`, `PB-ENEED`, `PB-EMSG` |
@@ -1254,6 +1262,7 @@ Named constants are exported with their declared type:
 | Lua | `packets.FLAP_START` | `packets.Channel.SNAC` |
 | Java | `Constants.FLAP_START` (`int`) | `Channel.SNAC` |
 | Swift | `FLAP_START: UInt8` | `Channel.SNAC` |
+| C++ | `inline constexpr std::uint8_t FLAP_START` | `enum class Channel { snac, ... }` with `number(c)`, `Channel_from_number(n)` |
 | Fortran | `FLAP_START` (an `integer(int16), parameter`) | `Channel_snac` |
 | Ada | `FlapStart` | `Channel.Snac` (a nested package) |
 | COBOL | a comment in the file header (`*>   FLAP_START = 0x2a`) | a comment (`*>   snac = 2`) |
@@ -1263,7 +1272,7 @@ For C, define `PACKETS_IMPLEMENTATION` (the upper-cased `-p` name followed by
 C# and Pascal member names are PascalCase (`total_length` becomes `TotalLength`);
 Pascal types are prefixed with `T` (`TFlap`). Names that are
 keywords in a target language are escaped (`type` becomes `r#type` in Rust,
-`type_` in C, `@"type"` in Zig, and `Type_` in Pascal, which also escapes
+`type_` in C and C++, `@"type"` in Zig, and `Type_` in Pascal, which also escapes
 names that would hide the RTL routines the generated code calls, such as
 `Length_`). Ada names are Mixed_Case (`total_length` becomes `Total_Length`, `Flap` stays `Flap`),
 and reserved or clashing names get `_F` (`Body_F`, `Length_F`). Swift escapes keywords with backticks (`` `repeat` ``) and adds `_`
@@ -1303,14 +1312,14 @@ cargo test
   runs every test vector through decode → JSON dump → re-encode, and compares
   the results with the expectations. Every vector is also replayed truncated
   at every length and with random bit flips. Any outcome is accepted there as
-  long as the decoder fails cleanly, which, with sanitizers in C and a
+  long as the decoder fails cleanly, which, with sanitizers in C and C++ (plus a no-allocation check on heap-free packets with `--zero-copy`) and a
   leak-checking allocator in Zig, heaptrc in Pascal and `-fcheck=all` in Fortran, covers the error paths. The same vectors
   also run through the reference interpreter (`ir::interp`), which needs no
   toolchain.
 * `tests/examples.rs` runs the OSCAR and P3 demo programs.
 
 Languages whose toolchain is missing are skipped with a message. Set
-`PB_REQUIRE_ALL=1` to turn a missing toolchain into a failure (CI does). Zig is
+`PB_REQUIRE_ALL=1` to turn a missing toolchain into a failure (CI does). C++ needs `clang++`, `g++` or `c++` (`PB_CPP_NO_SANITIZE=1` skips the sanitizers). Zig is
 looked up as `zig` on `PATH` or through `$ZIG`; C# needs a .NET SDK (`dotnet`); Pascal needs Free Pascal
 (`fpc`); TypeScript needs Node (`node`) and is type-checked when `deno` is on `PATH`; Lua needs Lua 5.3 or later (`lua` on `PATH`, or `$LUA`); Java needs a JDK 17 or later (`javac` and `java` from `$JAVA_HOME/bin`, else `PATH`); Swift needs `swiftc`; Fortran needs `gfortran` (or the compiler in `$FC`). Ada needs GNAT: `gnatchop` on `PATH` and `gnatmake` there or through `$GNATMAKE`; the
 harness runs `gnatchop -w packets.ada`, then `gnatmake -gnat2012 -gnata harness.adb`. COBOL needs GnuCOBOL (`cobc`, or `$COBC`).

@@ -7,7 +7,7 @@ use super::encode::Encoder;
 use super::locals::{Locals, body};
 use super::naming::{param_var, scalar_type, type_name};
 use super::stream::{safety_net, set_version};
-use super::types::Boxes;
+use crate::generators::common::Boxes;
 use crate::generators::common::{Out, StepEmitter};
 use crate::ir::{Module, Packet};
 
