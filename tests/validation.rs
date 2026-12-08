@@ -799,3 +799,11 @@ fn versioned_constants_stay_in_their_domain() {
         compile(&format!("{}switch F {{ version 3 header {{ a uint8 }} packet X when a = A {{}} }}", shared)).is_ok()
     );
 }
+
+#[test]
+fn magic_bytes_need_a_byte_buffer_of_their_length() {
+    assert_error("packet P { a uint16 == x\"0102\" }", "is not a byte buffer");
+    assert_error("packet P { a bytes[3] == x\"0102\" }", "holds 3 byte(s), but its magic sequence has 2");
+    assert_error("packet P { a bytes[2] == x\"012\" }", "even number of hex digits");
+    assert_error("packet P { a uint8, calc b uint8 = a + x\"01\" }", "only allowed in `==` checks");
+}

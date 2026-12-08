@@ -77,6 +77,7 @@ cargo run -- layout tests/specs/types.packet -k CStruct
 cargo run -- decode examples/oscar.packet -k Flap --hex "2a01 1f3a 0004 00000001"
 cargo run -- decode examples/oscar.packet -k Flap --all --hex "..."   # frames back to back
 cargo run -- decode examples/oscar.packet -k Flap --pcap capture.pcapng --offset 54 --json
+cargo run -- encode examples/oscar.packet -k Flap --value '{"channel": "snac", "sequence": 7}'
 cargo run -- gen examples/oscar.packet --zero-copy -o out     # decoded buffers borrow the input
 cargo run -- gen examples/network.packet --access -o out      # plus a view per field (random access)
 cargo run -- dissector examples/oscar.packet -o out          # Wireshark Lua dissector, out/oscar.lua
@@ -131,9 +132,22 @@ Flap
 Input comes from `--hex`, a raw `--file`, or a `--pcap` capture (pcap or
 pcapng; every frame is decoded). `--offset` skips lower-layer headers.
 
+`encode` goes the other way: it reads JSON in the shape `decode --json`
+prints (`--json file`, `-` for standard input, or `--value text`) and prints
+the bytes as hex (`-o file` writes them raw). Members left out keep their
+defaults, so magic values and derived fields (lengths, checksums) need not
+be given; an integer tagged with a category may be a member name (`"snac"`
+or `"Channel.snac"`); byte buffers are hex strings or lists of bytes; unions
+are `{"kind": arm, "value": ...}`. Several values, as a list or one per line
+(`decode --all --json`), are encoded back to back:
+
+```
+$ cargo run -- decode examples/oscar.packet -k Flap --all --json --hex "..." | cargo run -- encode examples/oscar.packet -k Flap --json -
+```
+
 The crate is also a library: `packet_builder::generate(source, Language::Go, &GenOptions::default())`,
 and `packet_builder::ir::interp::{decode, encode}` decode and encode with a
-compiled module directly.
+compiled module directly (`Value::from_json` builds a value from JSON).
 
 ## Language reference
 
@@ -758,6 +772,7 @@ packet Ipv4Header be {
 | `crc8`, `crc16_arc`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_kermit`, `crc16_modbus`, `crc32`, `crc32c` | CRCs from the catalogue of parametrised CRC algorithms (`crc8` is CRC-8/SMBUS, `crc16_ccitt_false` is CRC-16/IBM-3740, `crc32` is the zlib/Ethernet CRC, `crc32c` is Castagnoli) |
 | `internet` | the RFC 1071 ones' complement checksum (IPv4, TCP, UDP, ICMP) |
 | `fletcher16`, `sum8`, `xor8` | Fletcher-16, byte sum and byte XOR |
+| `adler32` | Adler-32 (RFC 1950, the zlib checksum) |
 | `sum16` | byte sum modulo 65536 |
 | `sum32_fold16` | sum of big-endian 32-bit words (the last one zero-padded) modulo 2^32, then its two 16-bit halves added modulo 65536 |
 
@@ -898,6 +913,19 @@ packet Flap be {
   Go; the constructor in Pascal; field initializers in TypeScript; `P.new()` in Lua; field initializers in Java; component defaults in Fortran; record defaults in Ada), so building a packet only takes the fields that vary.
 * `in lo..hi` and `== value` take constant expressions that must fit the
   field. Checks apply to single integer fields and bitfield members.
+* **Magic sequences.** A byte buffer (`bytes[n]`, `uint8[n]`) can be
+  checked against a byte string: `x"89 50 4e 47"` in hex (spaces are
+  ignored) or `"RIFF"` for the UTF-8 bytes of a text (JSON escapes such as
+  `\u0001` work). The buffer must hold exactly those bytes, so a length
+  read from the data is checked too; a fixed length that differs from the
+  sequence is a compile error. Unlike integer magic values, generated
+  structs start with an empty buffer, so set it before encoding; `decode`
+  and `encode` (the interpreter) start it out holding the sequence.
+
+  ```
+  packet Png be { signature bytes[8] == x"89 50 4e 47 0d 0a 1a 0a", ... }
+  packet Wav le { riff bytes[4] == "RIFF", size uint32, wave bytes[4] == "WAVE", ... }
+  ```
 * `: Category strict` accepts only the values listed in the category.
 * `lenient` keeps the checks in the description (`layout` and the Wireshark
   dissector show them) without enforcing them in generated codecs.

@@ -932,7 +932,7 @@ const PB_CRC: [number, number, number, boolean, number][] = [
 
 /** Checksum `algo` of buf[start:end] with buf[holeStart:holeEnd] as zeros.
  * 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
- * 12: sum16, 13: sum32_fold16. */
+ * 12: sum16, 13: sum32_fold16, 14: Adler-32. */
 function pbChecksum(algo: number, buf: Uint8Array, start: number, end: number, holeStart: number, holeEnd: number): number {
   const data = buf.slice(start, end);
   for (let i = Math.max(holeStart, start); i < Math.min(holeEnd, end); i++) data[i - start] = 0;
@@ -979,6 +979,15 @@ function pbChecksum(algo: number, buf: Uint8Array, start: number, end: number, h
     let total = 0;
     for (let i = 0; i < data.length; i++) total = (total + data[i] * 2 ** (8 * (3 - (i % 4)))) % 2 ** 32;
     return (Math.floor(total / 65536) + (total & 0xffff)) & 0xffff;
+  }
+  if (algo === 14) {
+    let a = 1;
+    let b = 0;
+    for (const x of data) {
+      a = (a + x) % 65521;
+      b = (b + a) % 65521;
+    }
+    return b * 65536 + a;
   }
   let x = 0;
   for (const b of data) x ^= b;

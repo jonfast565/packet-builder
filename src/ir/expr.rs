@@ -160,10 +160,12 @@ pub enum Checksum {
     /// zero bytes), modulo 2^32, then its two 16-bit halves added modulo
     /// 65536.
     Sum32Fold16,
+    /// Adler-32 (RFC 1950, zlib).
+    Adler32,
 }
 
 impl Checksum {
-    pub const ALL: [Checksum; 14] = [
+    pub const ALL: [Checksum; 15] = [
         Checksum::Crc8,
         Checksum::Crc16Arc,
         Checksum::Crc16CcittFalse,
@@ -178,6 +180,7 @@ impl Checksum {
         Checksum::Xor8,
         Checksum::Sum16,
         Checksum::Sum32Fold16,
+        Checksum::Adler32,
     ];
 
     /// The name used in packet descriptions.
@@ -197,6 +200,7 @@ impl Checksum {
             Checksum::Xor8 => "xor8",
             Checksum::Sum16 => "sum16",
             Checksum::Sum32Fold16 => "sum32_fold16",
+            Checksum::Adler32 => "adler32",
         }
     }
 
@@ -213,7 +217,7 @@ impl Checksum {
     pub fn width(self) -> u32 {
         match self {
             Checksum::Crc8 | Checksum::Sum8 | Checksum::Xor8 => 8,
-            Checksum::Crc32 | Checksum::Crc32c => 32,
+            Checksum::Crc32 | Checksum::Crc32c | Checksum::Adler32 => 32,
             _ => 16,
         }
     }

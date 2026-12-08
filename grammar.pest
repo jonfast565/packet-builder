@@ -245,7 +245,11 @@ power           = { primary ~ (pw ~ primary)? }
 primary         = { guard_expression | literal | function_call | range_call | accessor | inner_expr }
 
 inner_expr      = { lparen ~ expr ~ rparen }
-literal         = { numeric_constant | string }
+literal         = { numeric_constant | bytes_lit | string }
+// `x"89 50 4e 47"`: bytes written in hex (spaces allowed), for magic
+// sequences (`magic bytes[4] == x"89504e47"`).
+bytes_lit       = ${ "x\"" ~ bytes_digits ~ "\"" }
+bytes_digits    = @{ (ASCII_HEX_DIGIT | " ")* }
 
 // Function calls
 intrinsic_function = @{ sqrt_kw | min_kw | max_kw }

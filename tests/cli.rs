@@ -153,6 +153,39 @@ fn decode_json_stream() {
 }
 
 #[test]
+fn encode_reverses_decode_json() {
+    let hex_in = "2a011f3a0004000000012a0500010000";
+    let decoded = bin()
+        .args(["decode", "examples/oscar.packet", "-k", "Flap", "--all", "--json", "--hex", hex_in])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success(), "{}", String::from_utf8_lossy(&decoded.stderr));
+    let dir = out_dir("encode");
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = dir.join("flaps.json");
+    std::fs::write(&json, &decoded.stdout).unwrap();
+    let out = bin().args(["encode", "examples/oscar.packet", "-k", "Flap", "--json"]).arg(&json).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), hex_in);
+
+    // Members left out keep their defaults (the magic `start`), categories
+    // take member names, and derived lengths are computed.
+    let out = bin()
+        .args(["encode", "examples/oscar.packet", "-k", "Flap", "--value"])
+        .arg(r#"{"channel": "keep_alive", "sequence": 1, "payload": {"kind": "other", "value": "0102"}}"#)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.starts_with("2a050001"), "{}", text);
+
+    let out =
+        bin().args(["encode", "examples/oscar.packet", "-k", "Flap", "--value", r#"{"chanel": 1}"#]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no member `chanel`"));
+}
+
+#[test]
 fn decode_reports_where_it_failed() {
     let out = bin()
         .args(["decode", "tests/specs/features.packet", "-k", "Container", "--hex", "11 0001 00 0002 05 aa"])

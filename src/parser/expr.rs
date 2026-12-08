@@ -197,6 +197,9 @@ fn parse_literal(parser_rule: Pair<Rule>) -> ExprNode {
         Some(node) => match node.as_rule() {
             Rule::numeric_constant => parse_numeric_constant(node),
             Rule::string => ExprNode::StringValue(parse_string_constant(node)),
+            Rule::bytes_lit => {
+                ExprNode::BytesValue(node.into_inner().next().map(|d| d.as_str().replace(' ', "")).unwrap_or_default())
+            }
             _ => ExprNode::NoExpr,
         },
         None => ExprNode::NoExpr,

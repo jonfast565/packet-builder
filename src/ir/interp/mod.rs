@@ -2,18 +2,20 @@
 //! [`Module`]'s steps directly, with the same runtime ([`rt`], the Rust
 //! backend's runtime) and the same expression semantics as generated code.
 //! It is the executable specification the generated codecs are tested
-//! against, and it powers the `decode` command.
+//! against, and it powers the `decode` and `encode` commands.
 
 mod decode;
 mod encode;
 mod eval;
 mod frame;
+mod json;
 mod show;
 mod value;
 
 pub use decode::{decode, decode_args, decode_from, decode_from_args, decode_version};
 pub use encode::{encode, encode_args, encode_version};
 pub use frame::frame_length;
+pub use json::Json;
 pub use rt::{PbError as Error, PbErrorKind as ErrorKind, PbFetch as Fetch, PbReader as Reader, PbSource as Source};
 pub use show::render;
 pub use value::{Struct, Value};
@@ -72,7 +74,7 @@ fn sext(v: u64, width: u32) -> i64 {
 fn checked_members(step: &crate::ir::Step) -> Vec<usize> {
     use crate::ir::Step;
     match step {
-        Step::Field { member: Some(mi), array: None, .. } => vec![*mi],
+        Step::Field { member: Some(mi), .. } => vec![*mi],
         Step::Bitfield { parts, .. } => parts.iter().map(|b| b.member).collect(),
         _ => Vec::new(),
     }

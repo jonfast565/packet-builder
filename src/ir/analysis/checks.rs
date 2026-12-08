@@ -21,6 +21,57 @@ fn shown(v: i64) -> String {
     if v < 10 { v.to_string() } else { format!("{} (0x{:x})", v, v) }
 }
 
+/// `x"89504e47"`, or the text when every byte is printable ASCII.
+fn shown_bytes(b: &[u8]) -> String {
+    if !b.is_empty() && b.iter().all(|c| (0x20..0x7f).contains(c) && *c != b'"' && *c != b'\\') {
+        format!("\"{}\"", String::from_utf8_lossy(b))
+    } else {
+        format!("x\"{}\"", b.iter().map(|x| format!("{:02x}", x)).collect::<String>())
+    }
+}
+
+/// `len(m) == n and m[0] == b0 and ...`: byte buffer `member` holds `bytes`.
+fn bytes_equal(member: usize, bytes: &[u8]) -> TExpr {
+    let len = TExpr::Cmp {
+        op: CmpOp::Eq,
+        a: Box::new(TExpr::Len { member }),
+        b: Box::new(TExpr::IntLit(bytes.len() as i64)),
+    };
+    bytes.iter().enumerate().fold(len, |acc, (i, b)| {
+        let elem = TExpr::Cmp {
+            op: CmpOp::Eq,
+            a: Box::new(TExpr::Index { member, index: Box::new(TExpr::IntLit(i as i64)), ty: Ty::Int }),
+            b: Box::new(TExpr::IntLit(*b as i64)),
+        };
+        TExpr::Logic { op: LogicOp::And, a: Box::new(acc), b: Box::new(elem) }
+    })
+}
+
+/// JSON-style escapes of a string literal undone (the parser keeps them).
+fn unescape(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        out.push(match chars.next()? {
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'u' => {
+                let hex: String = chars.by_ref().take(4).collect();
+                char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+            }
+            c => c,
+        });
+    }
+    Some(out)
+}
+
 fn cmp(op: CmpOp, member: usize, v: i64) -> TExpr {
     TExpr::Cmp { op, a: Box::new(TExpr::Ref { member, ty: Ty::Int }), b: Box::new(TExpr::IntLit(v)) }
 }
@@ -44,6 +95,27 @@ impl Ctx<'_> {
             return;
         }
         let Some(&idx) = self.names.get(name) else { return };
+        if let Some(Constraint::Equals(e @ (ExprNode::BytesValue(_) | ExprNode::StringValue(_)))) = &rules.constraint {
+            if !(is_array && self.members[idx].ty.is_byte()) || rules.strict {
+                self.diags.push(
+                    Diagnostic::new(
+                        format!("`{}` is not a byte buffer, so it cannot be checked against bytes", name),
+                        span,
+                    )
+                    .with_note("magic sequences go on `bytes[n]` or `uint8[n]` fields"),
+                );
+                return;
+            }
+            let Some(bytes) = self.magic_sequence(e, span) else { return };
+            let m = &mut self.members[idx];
+            m.checks = vec![Check {
+                kind: CheckKind::Bytes(bytes.clone()),
+                cond: bytes_equal(idx, &bytes),
+                message: format!("`{}` must be {}", name, shown_bytes(&bytes)),
+            }];
+            m.lenient = rules.lenient;
+            return;
+        }
         if is_array || !matches!(self.members[idx].ty, ValueType::Int { .. }) {
             self.diags.push(Diagnostic::new(
                 format!("`{}` is not a single integer, so it cannot have `==`, `in` or `strict` checks", name),
@@ -214,6 +286,33 @@ impl Ctx<'_> {
             .rev()
             .filter_map(|(r, v)| self.fits(v, name, span).map(|v| (v, Some(version_test(r, latest)))))
             .collect()
+    }
+
+    /// The bytes of `x"..."` (hex) or `"text"` (its UTF-8 bytes).
+    fn magic_sequence(&mut self, e: &ExprNode, span: Span) -> Option<Vec<u8>> {
+        let bytes = match e {
+            ExprNode::BytesValue(hex) if hex.len().is_multiple_of(2) => (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+                .collect::<Option<Vec<u8>>>(),
+            ExprNode::BytesValue(_) => {
+                self.diags.push(Diagnostic::new("a byte string needs an even number of hex digits", span));
+                return None;
+            }
+            ExprNode::StringValue(raw) => unescape(raw).map(String::into_bytes),
+            _ => None,
+        };
+        match bytes {
+            Some(b) if !b.is_empty() => Some(b),
+            Some(_) => {
+                self.diags.push(Diagnostic::new("a magic sequence needs at least one byte", span));
+                None
+            }
+            None => {
+                self.diags.push(Diagnostic::new("invalid byte string", span));
+                None
+            }
+        }
     }
 
     /// `v`, if it fits member `name`.

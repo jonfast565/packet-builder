@@ -30,3 +30,14 @@ packet Extremes le {
   big uint64 == 0xfedcba9876543210,
   neg int8 == -2
 }
+
+// Magic byte sequences: hex, text (UTF-8, with JSON escapes), a buffer
+// whose length comes from the data, and a lenient one.
+packet MagicBytes be {
+  sig bytes[4] == x"89 50 4e 47",
+  tag uint8[2] == "OK",
+  n uint8,
+  word bytes[n] == "\u0001A",
+  m uint8,
+  note bytes[m] == x"ff" lenient
+}

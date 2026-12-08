@@ -2058,6 +2058,9 @@ PROCEDURE DIVISION.
         GOBACK
     END-IF
     MOVE 0 TO L-A L-B
+    IF L-ALGO = 14
+        MOVE 1 TO L-A
+    END-IF
     PERFORM VARYING L-I FROM L-FROM BY 1 UNTIL L-I >= L-TO
         PERFORM GET-BYTE
         EVALUATE L-ALGO
@@ -2086,6 +2089,11 @@ PROCEDURE DIVISION.
                 COMPUTE L-K = (3 - L-R) * 8
                 COMPUTE L-T = L-A + L-X * PB-POW2(L-K + 1)
                 DIVIDE L-T BY 4294967296 GIVING L-Q REMAINDER L-A
+            WHEN 14
+                COMPUTE L-T = L-A + L-X
+                DIVIDE L-T BY 65521 GIVING L-Q REMAINDER L-A
+                COMPUTE L-T = L-B + L-A
+                DIVIDE L-T BY 65521 GIVING L-Q REMAINDER L-B
             WHEN OTHER
                 CALL "CBL_XOR" USING L-X L-A BY VALUE 8
         END-EVALUATE
@@ -2103,6 +2111,8 @@ PROCEDURE DIVISION.
             DIVIDE L-T BY 65536 GIVING L-Q REMAINDER PB-Z
         WHEN 9
             COMPUTE PB-Z = L-B * 256 + L-A
+        WHEN 14
+            COMPUTE PB-Z = L-B * 65536 + L-A
         WHEN OTHER
             MOVE L-A TO PB-Z
     END-EVALUATE

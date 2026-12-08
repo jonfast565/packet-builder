@@ -2143,6 +2143,7 @@
       return
     end if
     a = 0
+    if (algo == 14) a = 1
     b = 0
     do i = from, to - 1
       x = 0
@@ -2163,6 +2164,9 @@
         a = iand(a + x, 65535_int64)
       case (13)
         a = iand(a + ishft(x, int(8 * (3 - mod(i - from, 4_int64)))), 4294967295_int64)
+      case (14)
+        a = mod(a + x, 65521_int64)
+        b = mod(b + a, 65521_int64)
       case default
         a = ieor(a, x)
       end select
@@ -2176,6 +2180,8 @@
       v = iand(shiftr(a, 16) + iand(a, 65535_int64), 65535_int64)
     else if (algo == 9) then
       v = ior(ishft(b, 8), a)
+    else if (algo == 14) then
+      v = ior(ishft(b, 16), a)
     else
       v = a
     end if

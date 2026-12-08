@@ -1092,7 +1092,7 @@ let pbCrc: [(Int, UInt64, UInt64, Bool, UInt64)] = [
 
 /// Checksum `algo` of `buf[from..<to]`, with `buf[holeFrom..<holeTo]` as
 /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
 func pbChecksum(_ algo: Int, _ buf: [UInt8], _ from: Int, _ to: Int, _ holeFrom: Int, _ holeTo: Int) -> UInt64 {
     var bytes: [UInt64] = []
     if from < to {
@@ -1146,6 +1146,14 @@ func pbChecksum(_ algo: Int, _ buf: [UInt8], _ from: Int, _ to: Int, _ holeFrom:
             sum = (sum + (b << UInt64(8 * (3 - i % 4)))) & 0xffff_ffff
         }
         return ((sum >> 16) + (sum & 0xffff)) & 0xffff
+    case 14:
+        var a: UInt64 = 1
+        var b: UInt64 = 0
+        for x in bytes {
+            a = (a + x) % 65521
+            b = (b + a) % 65521
+        }
+        return (b << 16) | a
     default:
         return bytes.reduce(0) { $0 ^ $1 }
     }

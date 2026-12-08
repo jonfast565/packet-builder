@@ -1027,7 +1027,7 @@
         /**
          * Checksum algo of buf[from..to) with buf[holeFrom..holeTo) as zeros.
          * 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-         * 12: sum16, 13: sum32_fold16.
+         * 12: sum16, 13: sum32_fold16, 14: Adler-32.
          */
         static long checksum(int algo, byte[] buf, long from, long to, long holeFrom, long holeTo) {
             if (algo < 8) {
@@ -1052,7 +1052,7 @@
                 }
                 return (crc ^ p[4]) & mask;
             }
-            long a = 0;
+            long a = algo == 14 ? 1 : 0;
             long b = 0;
             for (long i = from; i < to; i++) {
                 long x = i >= holeFrom && i < holeTo ? 0 : buf[(int) i] & 0xff;
@@ -1073,6 +1073,10 @@
                     case 13:
                         a = (a + (x << (int) (8 * (3 - (i - from) % 4)))) & 0xFFFFFFFFL;
                         break;
+                    case 14:
+                        a = (a + x) % 65521;
+                        b = (b + a) % 65521;
+                        break;
                     default:
                         a ^= x;
                         break;
@@ -1086,6 +1090,9 @@
             }
             if (algo == 13) {
                 return ((a >>> 16) + (a & 0xFFFF)) & 0xFFFF;
+            }
+            if (algo == 14) {
+                return (b << 16) | a;
             }
             return algo == 9 ? (b << 8) | a : a;
         }

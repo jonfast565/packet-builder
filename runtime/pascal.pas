@@ -1917,7 +1917,7 @@ begin
     end;
     Exit((Crc xor P.XorOut) and Mask);
   end;
-  A := 0;
+  if Algo = 14 then A := 1 else A := 0;
   B := 0;
   for I := AFrom to ATo - 1 do
   begin
@@ -1932,6 +1932,11 @@ begin
       10: A := (A + X) and $FF;
       12: A := (A + X) and $FFFF;
       13: A := (A + (X shl (8 * (3 - (I - AFrom) mod 4)))) and $FFFFFFFF;
+      14:
+        begin
+          A := (A + X) mod 65521;
+          B := (B + A) mod 65521;
+        end;
     else
       A := A xor X;
     end;
@@ -1944,6 +1949,8 @@ begin
   end;
   if Algo = 13 then
     Exit(((A shr 16) + (A and $FFFF)) and $FFFF);
+  if Algo = 14 then
+    Exit((B shl 16) or A);
   if Algo = 9 then
     Result := (B shl 8) or A
   else

@@ -1,4 +1,11 @@
-//! The `doc`, `fuzz` and `diff` commands.
+//! The `encode`, `doc`, `fuzz` and `diff` commands; the others are in
+//! submodules (`generate`, `layout` for `check` and `layout`, `decode` and
+//! `dissector`).
+
+mod decode;
+mod dissector;
+mod generate;
+mod layout;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,7 +13,90 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use packet_builder::tools;
 
-use crate::{load, package_from};
+use crate::{check_version, load, package_from};
+pub use decode::{DecodeArgs, decode};
+pub use dissector::{DissectorArgs, dissector};
+pub use generate::{GenerateArgs, generate};
+pub use layout::{check, layout};
+
+#[derive(Args)]
+pub struct EncodeArgs {
+    /// Packet description file.
+    input: PathBuf,
+    /// The packet to encode.
+    #[arg(short = 'k', long = "packet")]
+    packet: String,
+    /// A JSON file holding the packet's value (`-` reads standard input):
+    /// what `decode --json` prints. Several values (a list, or one per
+    /// line) are encoded back to back.
+    #[arg(long, required_unless_present = "value", conflicts_with = "value")]
+    json: Option<PathBuf>,
+    /// The value as JSON text on the command line.
+    #[arg(long)]
+    value: Option<String>,
+    /// Write the raw bytes to this file instead of printing hex.
+    #[arg(short, long)]
+    out: Option<PathBuf>,
+    /// Encode as this protocol version (files with `version N`).
+    #[arg(long)]
+    version: Option<u32>,
+    /// Also accept the views of `generate --access`.
+    #[arg(long)]
+    access: bool,
+    /// An argument of a packet with parameters, in order (repeatable).
+    #[arg(long = "arg", value_name = "N", allow_hyphen_values = true)]
+    args: Vec<i64>,
+}
+
+/// Encode JSON values with a packet description: the inverse of
+/// `decode --json`.
+pub fn encode(args: EncodeArgs) -> Result<(), String> {
+    use packet_builder::ir::interp::{self, Json, Value};
+    use std::io::Read;
+
+    let mut module = load(&args.input)?;
+    if args.access {
+        module.add_views()?;
+    }
+    let Some(p) = module.packets.iter().find(|p| p.name == args.packet) else {
+        return Err(format!("no packet named `{}` in {}", args.packet, args.input.display()));
+    };
+    check_version(p.versions, args.version)?;
+    let text = match (&args.value, &args.json) {
+        (Some(v), _) => v.clone(),
+        (None, Some(path)) if path.as_os_str() == "-" => {
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s).map_err(|e| format!("cannot read standard input: {}", e))?;
+            s
+        }
+        (None, Some(path)) => fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?,
+        (None, None) => unreachable!("clap requires --json or --value"),
+    };
+    let docs = Json::parse_stream(&text)?;
+    let values: Vec<&Json> = match docs.as_slice() {
+        [Json::List(items)] => items.iter().collect(),
+        docs => docs.iter().collect(),
+    };
+    if values.is_empty() {
+        return Err("no JSON value to encode".into());
+    }
+    let mut out = Vec::new();
+    for (i, json) in values.iter().enumerate() {
+        let at = |e: String| if values.len() > 1 { format!("value {}: {}", i + 1, e) } else { e };
+        let value = Value::from_json_value(&module, &args.packet, json).map_err(at)?;
+        let bytes = interp::encode_args(&module, &args.packet, &value, args.version, &args.args)
+            .map_err(|e| at(e.to_string()))?;
+        out.extend(bytes);
+    }
+    match args.out {
+        Some(path) => {
+            fs::write(&path, &out).map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
+            println!("wrote {} byte(s) to {}", out.len(), path.display());
+        }
+        None => println!("{}", out.iter().map(|b| format!("{:02x}", b)).collect::<String>()),
+    }
+    Ok(())
+}
 
 #[derive(Args)]
 pub struct DocArgs {

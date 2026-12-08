@@ -426,6 +426,13 @@ function Reader:checksum(algo, from, to, hole_from, hole_to)
     local total = 0
     for i = s, e - 1 do total = (total + (byte(i) << (8 * (3 - (i - s) % 4)))) & 0xFFFFFFFF end
     return ((total >> 16) + (total & 0xFFFF)) & 0xFFFF
+  elseif algo == 14 then
+    local a, b = 1, 0
+    for i = s, e - 1 do
+      a = (a + byte(i)) % 65521
+      b = (b + a) % 65521
+    end
+    return (b << 16) | a
   end
   local x = 0
   for i = s, e - 1 do x = x ~ byte(i) end

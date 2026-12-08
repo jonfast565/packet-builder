@@ -1559,6 +1559,8 @@
          P := Pb_Crcs (Algo);
          Mask := Shift_Left (1, P.Width) - 1;
          Crc := P.Init;
+      elsif Algo = 14 then
+         A := 1;
       end if;
       while I < To loop
          if (I >= Hole_From and then I < Hole_To) or else I < 0 or else I >= Integer_64 (Buf'Length) then
@@ -1603,6 +1605,9 @@
                   A := (A + X) and 16#FFFF#;
                when 13 =>
                   A := (A + Shift_Left (X, 8 * Natural (3 - (I - From) mod 4))) and 16#FFFF_FFFF#;
+               when 14 =>
+                  A := (A + X) mod 65521;
+                  B := (B + A) mod 65521;
                when others =>
                   A := A xor X;
             end case;
@@ -1620,6 +1625,8 @@
          return (Shift_Right (A, 16) + (A and 16#FFFF#)) and 16#FFFF#;
       elsif Algo = 9 then
          return Shift_Left (B, 8) or A;
+      elsif Algo = 14 then
+         return Shift_Left (B, 16) or A;
       end if;
       return A;
    end Pb_Checksum_Of;

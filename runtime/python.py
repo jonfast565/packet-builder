@@ -638,7 +638,7 @@ _PB_CRC = (
 def _pb_checksum(algo, buf, start, end, hole_start, hole_end):
     """Checksum `algo` of buf[start:end] with buf[hole_start:hole_end] as
     zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-    12: sum16, 13: sum32_fold16."""
+    12: sum16, 13: sum32_fold16, 14: Adler-32."""
     data = bytearray(buf[start:end])
     for i in range(max(hole_start, start), min(hole_end, end)):
         data[i - start] = 0
@@ -673,6 +673,12 @@ def _pb_checksum(algo, buf, start, end, hole_start, hole_end):
     if algo == 13:
         total = sum(b << (8 * (3 - i % 4)) for i, b in enumerate(data)) & 0xFFFFFFFF
         return ((total >> 16) + (total & 0xFFFF)) & 0xFFFF
+    if algo == 14:
+        a, b = 1, 0
+        for x in data:
+            a = (a + x) % 65521
+            b = (b + a) % 65521
+        return (b << 16) | a
     x = 0
     for b in data:
         x ^= b

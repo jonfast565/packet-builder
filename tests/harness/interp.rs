@@ -63,6 +63,12 @@ fn run_case(module: &Module, c: &Case) -> String {
         Ok(v) => v,
         Err(e) => return format!("{{\"ok\":false,{}}}", error_json(&e, "")),
     };
+    // JSON input is the inverse of JSON output.
+    let json = value.to_json();
+    match Value::from_json(module, &c.packet, &json) {
+        Ok(back) => assert_eq!(back.to_json(), json, "{}: JSON round trip", c.name),
+        Err(e) => panic!("{}: reading back {}: {}", c.name, json, e),
+    }
     for (path, v) in &c.set {
         set(module, &c.packet, &mut value, path, v);
     }

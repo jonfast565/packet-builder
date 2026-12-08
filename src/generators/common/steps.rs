@@ -138,9 +138,9 @@ pub trait StepEmitter {
         let p = self.packet();
         let late = |m: &usize| self.encoding() && p.patches.contains(m);
         match step {
-            Step::Field { member: Some(mi), array: None, .. } if !late(mi) => {
-                p.members[*mi].enforced_checks().iter().collect()
-            }
+            // Arrays only have checks when they are byte buffers with a
+            // magic sequence.
+            Step::Field { member: Some(mi), .. } if !late(mi) => p.members[*mi].enforced_checks().iter().collect(),
             Step::Bitfield { parts, .. } => parts.iter().flat_map(|b| p.members[b.member].enforced_checks()).collect(),
             _ => Vec::new(),
         }

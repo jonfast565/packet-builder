@@ -22,6 +22,13 @@ fn with_category(kind: String, member: Option<&Member>) -> String {
             CheckKind::Equals(v) if *v >= 10 => out.push_str(&format!(" == 0x{:x}", v)),
             CheckKind::Equals(v) => out.push_str(&format!(" == {}", v)),
             CheckKind::Range(lo, hi) => out.push_str(&format!(" in {}..{}", lo, hi)),
+            CheckKind::Bytes(b) => {
+                out.push_str(" == x\"");
+                for x in b {
+                    out.push_str(&format!("{:02x}", x));
+                }
+                out.push('"');
+            }
         }
     }
     if let Some(p) = m.placeholder() {

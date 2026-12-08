@@ -48,6 +48,9 @@ impl<'a> Ctx<'a> {
             UnsignedInteger64Value(v) => TExpr::IntLit(*v as i64),
             Float64Value(v) => TExpr::FloatLit(*v),
             StringValue(_) => return Err("string literals are not supported in expressions".into()),
+            BytesValue(_) => {
+                return Err("byte strings (`x\"...\"`) are only allowed in `==` checks on byte buffers".into());
+            }
             ValueReference(name, None) if name == "last" && self.last.is_some() => match &self.last {
                 Some(ValueType::Int { .. }) => TExpr::Last { field: None, ty: Ty::Int },
                 Some(ValueType::Float { .. }) => TExpr::Last { field: None, ty: Ty::Float },

@@ -43,7 +43,7 @@ impl Value {
     /// The zero value of a member (what generated structs start with).
     pub fn default_for(module: &Module, m: &Member) -> Value {
         match (&m.array, &m.ty) {
-            (Some(_), ty) if ty.is_byte() => Value::Bytes(Vec::new()),
+            (Some(_), ty) if ty.is_byte() => Value::Bytes(m.magic_bytes().unwrap_or_default().to_vec()),
             (Some(_), _) => Value::List(Vec::new()),
             (None, ValueType::Int { width, signed }) if m.magic().is_some() => {
                 Value::Int(super::eval::wrap(m.magic().unwrap_or(0), *width, *signed))

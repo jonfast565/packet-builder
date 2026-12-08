@@ -489,7 +489,7 @@ inline constexpr std::array<CrcParams, 8> kCrc{{
 
 /// Checksum `algo` of `buf[from..to]`, with `buf[hole_from..hole_to]` as
 /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
 [[nodiscard]] inline std::uint64_t checksum_of(std::uint32_t algo, Bytes buf, std::size_t from, std::size_t to,
                                                std::size_t hole_from, std::size_t hole_to) noexcept {
     to = std::min(to, buf.size());
@@ -538,6 +538,14 @@ inline constexpr std::array<CrcParams, 8> kCrc{{
     case 13: {
         for (std::size_t i = from; i < to; ++i) acc = (acc + (byte_at(i) << (8 * (3 - (i - from) % 4)))) & 0xffffffff;
         return ((acc >> 16) + (acc & 0xffff)) & 0xffff;
+    }
+    case 14: {
+        std::uint64_t a = 1, b = 0;
+        for (std::size_t i = from; i < to; ++i) {
+            a = (a + byte_at(i)) % 65521;
+            b = (b + a) % 65521;
+        }
+        return (b << 16) | a;
     }
     default:
         for (std::size_t i = from; i < to; ++i) acc ^= byte_at(i);

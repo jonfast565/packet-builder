@@ -818,7 +818,7 @@
 
         /// <summary>Checksum algo of buf[from..to) with buf[holeFrom..holeTo) as
         /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-        /// 12: sum16, 13: sum32_fold16.</summary>
+        /// 12: sum16, 13: sum32_fold16, 14: Adler-32.</summary>
         public static ulong Checksum(int algo, byte[] buf, long from, long to, long holeFrom, long holeTo)
         {
             ulong At(long i) => i >= holeFrom && i < holeTo ? 0UL : buf[i];
@@ -842,7 +842,7 @@
                 }
                 return (crc ^ p.XorOut) & mask;
             }
-            ulong a = 0, b = 0;
+            ulong a = algo == 14 ? 1UL : 0UL, b = 0;
             for (long i = from; i < to; i++)
             {
                 ulong x = At(i);
@@ -853,6 +853,7 @@
                     case 10: a = (a + x) & 0xFF; break;
                     case 12: a = (a + x) & 0xFFFF; break;
                     case 13: a = (a + (x << (int)(8 * (3 - (i - from) % 4)))) & 0xFFFFFFFF; break;
+                    case 14: a = (a + x) % 65521; b = (b + a) % 65521; break;
                     default: a ^= x; break;
                 }
             }
@@ -862,6 +863,7 @@
                 return ~a & 0xFFFF;
             }
             if (algo == 13) return ((a >> 16) + (a & 0xFFFF)) & 0xFFFF;
+            if (algo == 14) return (b << 16) | a;
             return algo == 9 ? (b << 8) | a : a;
         }
 

@@ -319,6 +319,29 @@
       "error_path": "CkCrc32c.sum"
     },
     {
+      "name": "adler32 check value",
+      "packet": "CkAdler32",
+      "hex": "313233343536373839 091e01de",
+      "expect": {
+        "sum": 152961502
+      }
+    },
+    {
+      "name": "adler32 wrong value",
+      "packet": "CkAdler32",
+      "hex": "313233343536373839 091e01df",
+      "error_kind": "mismatch",
+      "error_path": "CkAdler32.sum"
+    },
+    {
+      "name": "adler32 with a high half above 0x7fff",
+      "packet": "CkAdler32Big",
+      "hex": "ffffffffffffffffffffffffffffffff 87880ff1",
+      "expect": {
+        "sum": 2273841137
+      }
+    },
+    {
       "name": "internet check value",
       "packet": "CkInternet",
       "hex": "313233343536373839 f62a",
