@@ -101,6 +101,7 @@ pub fn ident(name: &str) -> String {
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "bool".into(),
         ValueType::Int { width, signed } => format!("{}{}", if *signed { "i" } else { "u" }, width),
         ValueType::Float { width } => format!("f{}", width),
         ValueType::Mac => "[6]u8".into(),
@@ -118,6 +119,9 @@ pub fn member_type(m: &Member) -> String {
 
 pub fn default_value(m: &Member) -> String {
     match (&m.array, &m.ty) {
+        (None, ValueType::Bool) => "false".into(),
+        // Magic bytes point at a constant array, which deinit never frees.
+        (Some(_), _) if m.magic_bytes().is_some() => format!("&{}", magic_array(m)),
         (Some(_), _) => "&.{}".into(),
         (None, ValueType::Int { .. }) => magic_literal(m).unwrap_or_else(|| "0".into()),
         (None, ValueType::Float { .. }) => "0".into(),
@@ -126,6 +130,11 @@ pub fn default_value(m: &Member) -> String {
         (None, ValueType::Union(n)) => format!("{}.pb_default", n),
         (None, ValueType::Str) => "\"\"".into(),
     }
+}
+
+/// The constant array holding a member's magic bytes (its default).
+pub fn magic_array(m: &Member) -> String {
+    format!("pb_magic_{}", m.name)
 }
 
 /// Members that own heap memory (and so need deinit).

@@ -21,6 +21,7 @@ fn proto_field(
         return Some((format!("ProtoField.bytes({}, {})", name, label), "bytes"));
     }
     Some(match ty {
+        ValueType::Bool => (format!("ProtoField.bool({}, {})", name, label), "int"),
         ValueType::Int { width, signed } => {
             let bits = storage_for(*width);
             let kind = match (bits, signed) {

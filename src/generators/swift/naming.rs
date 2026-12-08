@@ -103,6 +103,7 @@ pub fn case_name(arm: &Arm) -> String {
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "Bool".into(),
         ValueType::Int { width, signed } => {
             format!("{}{}", if *signed { "Int" } else { "UInt" }, storage_for(*width))
         }
@@ -155,6 +156,7 @@ impl Types {
 /// The initial value of a type.
 pub fn default_value(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "false".into(),
         ValueType::Int { .. } | ValueType::Float { .. } => "0".into(),
         ValueType::Mac => "[0, 0, 0, 0, 0, 0]".into(),
         ValueType::Str => "\"\"".into(),
@@ -168,6 +170,18 @@ pub fn member_default(m: &Member) -> String {
         Some(_) => "[]".into(),
         None => default_value(&m.ty),
     }
+}
+
+/// The getter and setter of an accessor of member `m` (`colorKind`,
+/// `setColorKind` for `suffix` "Kind"), or None when the getter's name is a
+/// member's.
+pub fn accessor_names(p: &Packet, m: &Member, suffix: &str) -> Option<(String, String)> {
+    let stem = pascal_case(&m.name);
+    let mut chars = stem.chars();
+    let lower: String = chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default();
+    let (get, set) = (format!("{}{}", lower, suffix), format!("set{}{}", stem, suffix));
+    let taken = p.members.iter().any(|x| ident(&x.name) == get || ident(&x.name) == set);
+    (!taken).then_some((get, set))
 }
 
 pub struct Swift;

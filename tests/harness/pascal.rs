@@ -3,8 +3,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use packet_builder::generators::pascal::{ident, type_name, unit_name};
-use packet_builder::ir::Module;
+use packet_builder::generators::common::accessors;
+use packet_builder::generators::pascal::{accessor_names, ident, type_name, unit_name};
+use packet_builder::ir::{Member, Module, ValueType};
 use packet_builder::{GenOptions, Language};
 use serde_json::Value;
 
@@ -26,12 +27,20 @@ fn pas_text(s: &str) -> String {
         .join(" + ")
 }
 
-fn set_literal(v: &Value) -> String {
-    match v {
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => pas_text(s),
-        other => panic!("set values must be numbers or strings, got {}", other),
+fn set_literal(v: &Value, m: &Member) -> String {
+    match (v, &m.ty) {
+        (Value::Number(_), ValueType::Float { .. }) => super::set_literal_for(v, m),
+        (Value::Number(n), _) => n.to_string(),
+        (Value::String(s), _) => pas_text(s),
+        (Value::Bool(b), _) => if *b { "True" } else { "False" }.into(),
+        (other, _) => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
+}
+
+/// A Pascal real literal for `v` (always with a `.` or an exponent).
+fn real_literal(v: f64) -> String {
+    let s = format!("{:?}", v);
+    if s.contains('.') || s.contains('e') { s } else { format!("{}.0", s) }
 }
 
 impl Target for PascalTarget {
@@ -81,18 +90,40 @@ impl Target for PascalTarget {
                 s.push_str("      r := TPbReader.CreateFromSource(src);\n      try\n");
                 let _ = writeln!(s, "        p := {}.DecodeFrom(r);", class);
                 s.push_str("      finally\n        r.Free;\n        src.Free;\n        cs.Free;\n      end;\n");
+            } else if c.defaults {
+                let _ = writeln!(s, "      p := {}.Create;", class);
             } else {
                 let _ = writeln!(s, "      p := {}.Decode(d{}{});", class, c.more_args(), ver);
             }
             s.push_str("    except\n      on Err: EPbError do\n        WriteLn('{\"ok\":false' + E(Err, '') + '}');\n    end;\n");
             s.push_str("    if p <> nil then\n    begin\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                if let Some((get, set)) = accessor_names(p, m, "Kind") {
+                    let _ = writeln!(s, "      if p.{0} <> '' then p.{1}(p.{0});", get, set);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                if let Some((get, set)) = accessor_names(p, m, "Value") {
+                    let _ = writeln!(s, "      p.{}(p.{});", set, get);
+                }
+            }
             for (name, v) in &c.set {
+                let m = super::resolve_path(module, p, name).last().unwrap().1;
                 let _ = writeln!(
                     s,
                     "      p.{} := {};",
                     super::accessor(module, p, name, |_, m| ident(&m.name)),
-                    set_literal(v)
+                    set_literal(v, m)
                 );
+            }
+            for (name, kind) in &c.set_kind {
+                let (_, set) = accessor_names(p, super::member(p, name), "Kind").unwrap();
+                let _ = writeln!(s, "      p.{}({});", set, pas_text(kind));
+            }
+            for (name, v) in &c.set_value {
+                let (_, set) = accessor_names(p, super::member(p, name), "Value").unwrap();
+                let _ = writeln!(s, "      p.{}({});", set, real_literal(*v));
             }
             s.push_str("      v := p.ToJson;\n      try\n");
             let enc = c.args_then(&ver);

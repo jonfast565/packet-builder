@@ -342,6 +342,29 @@
       }
     },
     {
+      "name": "crc64 check value",
+      "packet": "CkCrc64",
+      "hex": "313233343536373839 995dc9bbdf1939fa",
+      "expect": {
+        "sum": 11051210869376104954
+      }
+    },
+    {
+      "name": "crc64 wrong value",
+      "packet": "CkCrc64",
+      "hex": "313233343536373839 995dc9bbdf1939fb",
+      "error_kind": "mismatch",
+      "error_path": "CkCrc64.sum"
+    },
+    {
+      "name": "crc64 of zeros, little-endian",
+      "packet": "CkCrc64Le",
+      "hex": "00000000000000000000000000000000 63236afb173fa1e9",
+      "expect": {
+        "sum": 16834806254322459491
+      }
+    },
+    {
       "name": "internet check value",
       "packet": "CkInternet",
       "hex": "313233343536373839 f62a",

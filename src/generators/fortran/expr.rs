@@ -45,6 +45,10 @@ impl ExprLang for Scope<'_, Fortran> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member (logical).
+            return self.place(member);
+        }
         if ty == Ty::Float {
             format!("real({}, real64)", self.place(member))
         } else {

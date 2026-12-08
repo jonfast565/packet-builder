@@ -92,6 +92,8 @@ packet CkSum16 be { data bytes[9], sum uint16 = sum16(data) }
 packet CkSum32Fold16 be { data bytes[9], sum uint16 = sum32_fold16(data) }
 packet CkAdler32 be { data bytes[9], sum uint32 = adler32(data) }
 packet CkAdler32Big be { data bytes[16], sum uint32 = adler32(data) }
+packet CkCrc64 be { data bytes[9], sum uint64 = crc64(data) }
+packet CkCrc64Le le { data bytes[16], sum uint64 = crc64(data) }
 
 // A frame header whose checksum sits inside the range it covers and counts
 // as zero.

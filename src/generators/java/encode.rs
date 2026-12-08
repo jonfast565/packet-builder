@@ -22,11 +22,15 @@ fn write_elem(scope: &Scope<'_, Java>, out: &mut Out, codec: &Codec, ty: &ValueT
     if *ty == ValueType::Mac {
         out.line(format!("pbW.checkLen({}.length, 6);", v));
     }
+    let int = if *ty == ValueType::Bool { format!("({} ? 1L : 0L)", v) } else { format!("(long){}", v) };
     match codec {
         Codec::Bytes { nbytes, endian } => {
-            out.line(format!("pbW.writeUint((long){}, {}, {});", v, nbytes, Java::little(endian)))
+            out.line(format!("pbW.writeUint({}, {}, {});", int, nbytes, Java::little(endian)))
         }
-        Codec::Bits { width } => out.line(format!("pbW.writeBits((long){}, {});", v, width)),
+        Codec::Bits { width } => out.line(format!("pbW.writeBits({}, {});", int, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pbW.writeUint(Pb.f32ToF16({}), 2, {});", v, Java::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("pbW.writeUint(Float.floatToRawIntBits({}), 4, {});", v, Java::little(endian)))
         }
@@ -294,6 +298,11 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = self.scope.field(m);
+            if m.ty == ValueType::Bool {
+                // A boolean always fits its bit.
+                out.line(format!("pbC |= ({} ? 1L : 0L) << {};", place, part.shift));
+                continue;
+            }
             let f = if part.signed { "checkI" } else { "checkU" };
             out.line(format!("pbW.{}((long){}, {});", f, place, part.width));
             out.line(format!("pbC |= ((long){} & 0x{:x}L) << {};", place, mask(part.width), part.shift));

@@ -24,6 +24,10 @@ impl ExprLang for Scope<'_, Cpp> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return self.place(member);
+        }
         format!("static_cast<{}>({})", rep(ty), self.place(member))
     }
 

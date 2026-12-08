@@ -74,6 +74,9 @@ fn scalar(v: &Value, ty: Ty) -> Ev {
         (Value::Int(i), _) => Ev::I(*i as i64),
         (Value::Float(f), Ty::Float) => Ev::F(*f),
         (Value::Float(f), _) => Ev::I(*f as i64),
+        (Value::Bool(b), Ty::Bool) => Ev::B(*b),
+        (Value::Bool(b), Ty::Float) => Ev::F(*b as i64 as f64),
+        (Value::Bool(b), _) => Ev::I(*b as i64),
         _ => {
             if ty == Ty::Float {
                 Ev::F(0.0)
@@ -231,6 +234,7 @@ pub fn store(v: Ev, ty: &ValueType) -> Value {
     match ty {
         ValueType::Int { width, signed } => Value::Int(wrap(v.int(), *width, *signed)),
         ValueType::Float { width: 32 } => Value::Float(v.float() as f32 as f64),
+        ValueType::Bool => Value::Bool(v.bool()),
         ValueType::Float { .. } => Value::Float(v.float()),
         _ => Value::Int(0),
     }

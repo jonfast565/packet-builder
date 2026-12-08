@@ -9,6 +9,7 @@ use crate::ir::{Member, Packet, Union, ValueType};
 /// Statement that appends the JSON of one value of type `ty` held in `place`.
 fn element(ty: &ValueType, place: &str, boxed: bool) -> String {
     match ty {
+        ValueType::Bool => format!("out.append({} ? \"true\" : \"false\");", place),
         ValueType::Int { .. } => format!("pb::json_int(out, {});", place),
         ValueType::Float { width } => {
             format!("pb::json_float(out, static_cast<double>({}), {});", place, if *width == 32 { 9 } else { 17 })

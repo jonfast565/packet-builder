@@ -19,11 +19,15 @@ pub enum TypeNode {
     UnsignedInteger32,
     Integer64,
     UnsignedInteger64,
+    /// IEEE 754 half precision on the wire, a 32-bit float in memory.
+    Float16,
     Float32,
     Float64,
     MacAddress,
     DateTime,
     Bytes, // opaque blob; element type is a byte
+    /// `bool`: one byte on the wire; 0 is false, anything else true.
+    Bool,
     /// `char`: one 8-bit character. `char[n]` is a fixed-size, NUL-padded string.
     Char,
     /// `string[n]` (exactly n bytes) or `string` / `string[]` (rest of input).
@@ -50,9 +54,9 @@ impl TypeNode {
     /// Width in bits of a single element, or None for packet references.
     pub fn bit_width(&self) -> Option<u32> {
         Some(match self {
-            TypeNode::UnsignedInteger8 | TypeNode::Integer8 | TypeNode::Bytes | TypeNode::Char => 8,
+            TypeNode::UnsignedInteger8 | TypeNode::Integer8 | TypeNode::Bytes | TypeNode::Char | TypeNode::Bool => 8,
             TypeNode::Str | TypeNode::CStr | TypeNode::PrefixedStr { .. } => 8,
-            TypeNode::UnsignedInteger16 | TypeNode::Integer16 => 16,
+            TypeNode::UnsignedInteger16 | TypeNode::Integer16 | TypeNode::Float16 => 16,
             TypeNode::UnsignedInteger32 | TypeNode::Integer32 | TypeNode::Float32 => 32,
             TypeNode::UnsignedInteger64 | TypeNode::Integer64 | TypeNode::Float64 | TypeNode::DateTime => 64,
             TypeNode::MacAddress => 48,
@@ -184,6 +188,8 @@ pub struct TypeExpr {
     pub align: Option<u64>,
     /// `: Category`: the named constants this field's values come from.
     pub category: Option<(String, Span)>,
+    /// `scale a offset b`: the field holds raw integers for raw * a + b.
+    pub scale: Option<Scale>,
     /// `= expr`: a derived field, computed when encoding.
     pub derive: Option<ExprNode>,
     /// `placeholder value` after a derivation: a stand-in the field may hold
@@ -287,14 +293,36 @@ pub enum BitOrder {
     Lsb,
 }
 
+impl BitfieldMember {
+    /// What the member holds: a boolean or an integer of its width.
+    pub fn value_type(&self) -> crate::ir::ValueType {
+        if self.boolean {
+            crate::ir::ValueType::Bool
+        } else {
+            crate::ir::ValueType::Int { width: self.width, signed: self.signed }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BitfieldMember {
     /// `_` marks explicit padding.
     pub name: String,
     pub width: u32,
     pub signed: bool,
+    /// `flag bool`: a one-bit member that holds a boolean.
+    pub boolean: bool,
     pub category: Option<(String, Span)>,
+    pub scale: Option<Scale>,
     pub rules: FieldRules,
+    pub span: Span,
+}
+
+/// `scale a offset b`: a field's raw integer stands for raw * a + b.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub factor: f64,
+    pub offset: f64,
     pub span: Span,
 }
 

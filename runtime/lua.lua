@@ -165,8 +165,36 @@ function Writer:write_bytes(s)
   for i = 1, #s do self:put_byte(s:byte(i)) end
 end
 
+-- The half-precision bits of `v` (as a 32-bit float first), rounded to
+-- nearest, ties to even; too large becomes infinity, too small (signed)
+-- zero, and every NaN 0x7e00. Integer arithmetic on the float32 bits.
+local function pb_f32_to_f16(v)
+  local x = string.unpack("<I4", string.pack("<f", v))
+  local sign = (x >> 16) & 0x8000
+  local e = (x >> 23) & 0xff
+  local m = x & 0x7fffff
+  if e == 0xff then
+    if m ~= 0 then return 0x7e00 end
+    return sign | 0x7c00
+  end
+  local e16 = e - 112
+  if e16 >= 31 then return sign | 0x7c00 end
+  local half, rem, halfway
+  if e16 <= 0 then
+    if e16 < -10 then return sign end
+    local shift = 14 - e16
+    m = m | 0x800000
+    half, rem, halfway = m >> shift, m & ((1 << shift) - 1), 1 << (shift - 1)
+  else
+    half, rem, halfway = (e16 << 10) | (m >> 13), m & 0x1fff, 0x1000
+  end
+  if rem > halfway or (rem == halfway and half & 1 == 1) then half = half + 1 end
+  return sign | half
+end
+
 function Writer:write_float(v, width, little)
   if type(v) ~= "number" then self:fail("range", "the value is not a number") end
+  if width == 16 then return self:write_uint(pb_f32_to_f16(v), 2, little) end
   self:write_bytes(string.pack((little and "<" or ">") .. (width == 32 and "f" or "d"), v))
 end
 
@@ -447,9 +475,7 @@ local function pb_json_int(v) return string.format("%d", v) end
 
 local function pb_json_float(v)
   v = v + 0.0
-  if v ~= v then return "NaN" end
-  if v == math.huge then return "inf" end
-  if v == -math.huge then return "-inf" end
+  if v ~= v or v == math.huge or v == -math.huge then return "null" end
   local s
   for digits = 1, 17 do
     s = string.format("%." .. digits .. "g", v)
@@ -475,6 +501,22 @@ local function pb_json_list(seq, f)
   local parts = {}
   for i, v in ipairs(seq) do parts[i] = f(v) end
   return "[" .. table.concat(parts, ",") .. "]"
+end
+
+-- ---- accessors -----------------------------------------------------------------
+
+-- The raw integer a scale setter stores for `x` (the real value already
+-- turned into raw units): 0 for NaN, else clamped to [lo, hi] and rounded
+-- half away from zero.
+local function pb_scaled(x, lo, hi)
+  if x ~= x then return 0 end
+  if x <= lo then return lo end
+  if x >= hi then return hi end
+  local a = math.abs(x)
+  local f = math.floor(a)
+  if a - f >= 0.5 then f = f + 1 end
+  if x < 0 then f = -f end
+  return math.tointeger(f) or 0
 end
 
 -- ---- generated packets ----------------------------------------------------------

@@ -129,6 +129,50 @@ pub const PbTrace = struct {
 };
 
 /// Bytes as a JSON string of hex digits (for `toJson`).
+/// Write a float as JSON: its shortest spelling, or null when it is not finite.
+pub fn pbJsonF(w: anytype, v: f64) !void {
+    if (std.math.isFinite(v)) try w.print("{d}", .{v}) else try w.writeAll("null");
+}
+
+/// An IEEE 754 half-precision value (`float16`) as an f32 (exact).
+fn pbF16ToF32(h: u16) f32 {
+    const sign: f32 = if (h & 0x8000 != 0) -1.0 else 1.0;
+    const exp: i32 = @intCast((h >> 10) & 0x1f);
+    const frac: f32 = @floatFromInt(h & 0x3ff);
+    if (exp == 0) return sign * std.math.ldexp(frac, -24);
+    if (exp == 31) return if (frac == 0) sign * std.math.inf(f32) else std.math.nan(f32);
+    return sign * std.math.ldexp(1024.0 + frac, exp - 25);
+}
+
+/// The half-precision bits of `f`, rounded to nearest, ties to even; too
+/// large becomes infinity, too small (signed) zero, and every NaN 0x7e00.
+fn pbF32ToF16(f: f32) u16 {
+    const x: u32 = @bitCast(f);
+    const sign: u16 = @intCast((x >> 16) & 0x8000);
+    const e: i32 = @intCast((x >> 23) & 0xff);
+    var m: u32 = x & 0x7fffff;
+    if (e == 0xff) return if (m != 0) 0x7e00 else sign | 0x7c00;
+    const e16 = e - 112;
+    if (e16 >= 31) return sign | 0x7c00;
+    var half: u32 = undefined;
+    var rem: u32 = undefined;
+    var halfway: u32 = undefined;
+    if (e16 <= 0) {
+        if (e16 < -10) return sign;
+        const shift: u5 = @intCast(14 - e16);
+        m |= 0x800000;
+        half = m >> shift;
+        rem = m & ((@as(u32, 1) << shift) - 1);
+        halfway = @as(u32, 1) << (shift - 1);
+    } else {
+        half = (@as(u32, @intCast(e16)) << 10) | (m >> 13);
+        rem = m & 0x1fff;
+        halfway = 0x1000;
+    }
+    if (rem > halfway or (rem == halfway and half & 1 == 1)) half += 1;
+    return sign | @as(u16, @intCast(half));
+}
+
 pub fn pbJsonHex(w: anytype, b: []const u8) !void {
     try w.writeAll("\"");
     for (b) |c| try w.print("{x:0>2}", .{c});
@@ -937,8 +981,18 @@ const pb_crc = [8]PbCrc{
 
 /// Checksum `algo` of buf[from..to] with buf[hole_from..hole_to] as zeros.
 /// 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
 fn pbChecksum(algo: u32, buf: []const u8, from: usize, to: usize, hole_from: usize, hole_to: usize) u64 {
+    if (algo == 15) {
+        var crc: u64 = std.math.maxInt(u64);
+        var i = from;
+        while (i < to) : (i += 1) {
+            crc ^= if (i >= hole_from and i < hole_to) 0 else buf[i];
+            var k: u4 = 0;
+            while (k < 8) : (k += 1) crc = if (crc & 1 != 0) (crc >> 1) ^ 0xc96c5795d7870f42 else crc >> 1;
+        }
+        return ~crc;
+    }
     if (algo < 8) {
         const p = pb_crc[algo];
         const mask: u64 = (@as(u64, 1) << p.width) - 1;
@@ -997,6 +1051,7 @@ fn pbPad(offset: usize, unit: usize) usize {
 
 /// Reinterpret the low bits of a raw value as `T` (sign comes from `T`).
 fn pbFromBits(comptime T: type, raw: u64) T {
+    if (T == bool) return raw != 0;
     const U = std.meta.Int(.unsigned, @bitSizeOf(T));
     const bits: U = @truncate(raw);
     return @bitCast(bits);
@@ -1004,6 +1059,7 @@ fn pbFromBits(comptime T: type, raw: u64) T {
 
 /// Two's complement bits of an integer, zero-extended to 64 bits.
 fn pbToBits(v: anytype) u64 {
+    if (@TypeOf(v) == bool) return @intFromBool(v);
     const U = std.meta.Int(.unsigned, @bitSizeOf(@TypeOf(v)));
     return @as(U, @bitCast(v));
 }

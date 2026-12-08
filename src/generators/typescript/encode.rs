@@ -8,6 +8,15 @@ use crate::generators::common::union::{mismatch_message, uses_selector};
 use crate::generators::common::{Dialect, Mode, Out, PREFIX_LEN, Scope, StepEmitter, mark_var, mask, string_literal};
 use crate::ir::{Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, StrMode, TExpr, TextEncoding, ValueType};
 
+/// `1`/`0` as a bigint when `big`.
+fn one(big: bool) -> &'static str {
+    if big { "1n" } else { "1" }
+}
+
+fn zero(big: bool) -> &'static str {
+    if big { "0n" } else { "0" }
+}
+
 fn write_elem(scope: &Scope<'_, TypeScript>, out: &mut Out, codec: &Codec, ty: &ValueType, v: &str) {
     match ty {
         ValueType::Int { width, signed: true } => out.line(format!("pb_w.checkI({}, {});", v, width)),
@@ -15,11 +24,21 @@ fn write_elem(scope: &Scope<'_, TypeScript>, out: &mut Out, codec: &Codec, ty: &
         ValueType::Mac => out.line(format!("pb_w.checkMac({});", v)),
         _ => {}
     }
+    let bool_v;
+    let v = if *ty == ValueType::Bool {
+        bool_v = format!("({} ? 1 : 0)", v);
+        bool_v.as_str()
+    } else {
+        v
+    };
     match codec {
         Codec::Bytes { nbytes, endian } => {
             out.line(format!("pb_w.writeUint({}, {}, {});", v, nbytes, TypeScript::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("pb_w.writeBits({}, {});", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pb_w.writeUint(pbF32ToF16({}), 2, {});", v, TypeScript::little(endian)))
+        }
         Codec::Float { width, endian } => {
             let f = if *width == 32 { "writeF32" } else { "writeF64" };
             out.line(format!("pb_w.{}({}, {});", f, v, TypeScript::little(endian)));
@@ -136,14 +155,22 @@ impl StepEmitter for Encoder<'_> {
             self.locals.declare(&name, "bigint", "0n");
             out.line(format!("{} = {};", name, self.scope.expr(value)));
         } else {
-            let init = if is_big(&m.ty) { "0n" } else { "0" };
+            let init = match &m.ty {
+                ValueType::Bool => "false",
+                t if is_big(t) => "0n",
+                _ => "0",
+            };
             self.locals.declare(&name, &member_type(m), init);
             out.line(format!("{} = {};", name, store_value(self.scope.expr(value), &m.ty)));
         }
     }
 
     fn write_derived(&self, out: &mut Out, m: &Member, codec: &Codec, at: Option<Mark>) {
-        let v = format!("pbc_{}", m.name);
+        let mut v = format!("pbc_{}", m.name);
+        if m.ty == (ValueType::Int { width: 64, signed: false }) {
+            // The i64 value's bits, like the other languages' casts.
+            v = format!("BigInt.asUintN(64, {})", v);
+        }
         if let ValueType::Int { width, signed } = &m.ty {
             let f = if *signed { "checkI" } else { "checkU" };
             out.line(format!("pb_w.{}({}, {});", f, v, width));
@@ -277,9 +304,13 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = format!("p.{}", ident(&m.name));
-            let f = if part.signed { "checkI" } else { "checkU" };
-            out.line(format!("pb_w.{}({}, {});", f, place, part.width));
+            if m.ty != ValueType::Bool {
+                let f = if part.signed { "checkI" } else { "checkU" };
+                out.line(format!("pb_w.{}({}, {});", f, place, part.width));
+            }
             let bits = match (big, is_big(&m.ty)) {
+                // A bool always fits its bit.
+                _ if m.ty == ValueType::Bool => format!("({} ? {} : {})", place, one(big), zero(big)),
                 (true, true) => format!("({} & 0x{:x}n)", place, mask(part.width)),
                 (true, false) => format!("(BigInt({}) & 0x{:x}n)", place, mask(part.width)),
                 (false, true) => format!("Number(BigInt.asUintN({}, {}))", part.width, place),

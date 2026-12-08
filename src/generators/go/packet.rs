@@ -1,10 +1,14 @@
 //! A Go struct with `Decode<Name>`/`Encode` functions for one packet.
 
 use super::decode::Decoder;
+use super::decode::byte_list;
 use super::encode::Encoder;
 use super::naming::{field_name, gofmt_widths, member_type, scalar_type};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
 use crate::generators::common::union::variant_name;
-use crate::generators::common::{Out, StepEmitter, magic_literal, member_category, param_var};
+use crate::generators::common::{
+    Out, StepEmitter, magic_literal, member_category, param_var, pascal_case, string_literal,
+};
 use crate::ir::{Arm, Module, Packet, Union, ValueType};
 
 /// The Go name of an arm's kind constant (`MessageBodyText`).
@@ -75,12 +79,17 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
         match (&m.array, &m.ty, magic_literal(m)) {
             (None, ValueType::Packet(n), _) => out.line(format!("p.{} = *New{}()", field_name(&m.name), n)),
             (None, _, Some(v)) => out.line(format!("p.{} = {}", field_name(&m.name), v)),
+            (Some(_), _, None) if m.magic_bytes().is_some() => {
+                out.line(format!("p.{} = {}", field_name(&m.name), byte_list(m.magic_bytes().unwrap_or_default())))
+            }
             _ => {}
         }
     }
     out.line("return p");
     out.close("}");
     out.line("");
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
 
     // Parameters: `, pbp_a uint8` in signatures, `, pbp_a` in calls.
     let decl: String = p.params.iter().map(|x| format!(", {} {}", param_var(&x.name), scalar_type(&x.ty))).collect();
@@ -178,4 +187,83 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
     out.close("}");
     super::json::emit_packet_json(out, p);
     super::stream::emit_streaming(out, module, p);
+}
+
+/// The name of accessor `<Field><suffix>`, or None when a member already
+/// has that name.
+fn accessor_name(p: &Packet, field: &str, suffix: &str) -> Option<String> {
+    let name = format!("{}{}", pascal_case(field), suffix);
+    (!p.members.iter().any(|m| field_name(&m.name) == name)).then_some(name)
+}
+
+/// `<Field>Kind()` and `Set<Field>Kind()` for each member tagged with a
+/// category: the raw value stays in the field; the accessors go by the
+/// names the description gives its values.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let Some(kind) = accessor_name(p, &m.name, "Kind") else { continue };
+        let Some(set) = accessor_name(p, &format!("set_{}", m.name), "Kind") else { continue };
+        let field = field_name(&m.name);
+        out.line(format!("// {} names the {} value in {}; ok is false when it has no name.", kind, cat.name, field));
+        out.open(format!("func (p *{}) {}() (name string, ok bool) {{", p.name, kind));
+        out.line(format!("switch p.{} {{", field));
+        for c in first_names(cat) {
+            out.line(format!("case {}:", c.literal()));
+            out.line(format!("\treturn {}, true", string_literal(&c.name)));
+        }
+        out.line("}");
+        out.line("return \"\", false");
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "// {} stores the {} value called name in {}; it returns false (and changes nothing)",
+            set, cat.name, field
+        ));
+        out.line("// when the category has no such name.");
+        out.open(format!("func (p *{}) {}(name string) bool {{", p.name, set));
+        out.line("switch name {");
+        for c in &cat.members {
+            out.line(format!("case {}:", string_literal(&c.name)));
+            out.line(format!("\tp.{} = {}", field, c.literal()));
+        }
+        out.line("default:");
+        out.line("\treturn false");
+        out.line("}");
+        out.line("return true");
+        out.close("}");
+        out.line("");
+    }
+}
+
+/// `<Field>Value()` and `Set<Field>Value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let Some(get) = accessor_name(p, &m.name, "Value") else { continue };
+        let Some(set) = accessor_name(p, &format!("set_{}", m.name), "Value") else { continue };
+        let field = field_name(&m.name);
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let value = if s.offset != 0.0 {
+            format!("float64(p.{})*{} + {}", field, factor, offset)
+        } else {
+            format!("float64(p.{}) * {}", field, factor)
+        };
+        out.line(format!("// {} is {} as a real number.", get, field));
+        out.open(format!("func (p *{}) {}() float64 {{", p.name, get));
+        out.line(format!("return {}", value));
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "// {} stores the raw value nearest v in {} (ties away from zero, clamped to {}..{}; NaN stores 0).",
+            set, field, lo, hi
+        ));
+        out.open(format!("func (p *{}) {}(v float64) {{", p.name, set));
+        out.line(format!("raw := math.Round((v - {}) / {})", offset, factor));
+        out.open("if math.IsNaN(raw) {");
+        out.line("raw = 0");
+        out.close("}");
+        out.line(format!("p.{} = {}(math.Max({}, math.Min({}, raw)))", field, scalar_type(&m.ty), lo, hi));
+        out.close("}");
+        out.line("");
+    }
 }

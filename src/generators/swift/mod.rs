@@ -8,7 +8,7 @@ mod naming;
 mod packet;
 mod stream;
 
-pub use naming::{ident, scalar_type};
+pub use naming::{accessor_names, ident, scalar_type};
 
 use crate::generators::Backend;
 use crate::generators::common::{ConstEmitter, GenOptions, Out};

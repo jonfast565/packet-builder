@@ -28,6 +28,7 @@ fn read_elem(scope: &Scope<'_, WsLua>, codec: &Codec, ty: &ValueType, tree: &str
         Codec::Str(_) => unreachable!("strings are handled by Dissector::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} ~= 0)", raw),
         ValueType::Int { width, signed: true } => format!("pb_sext({}, {})", raw, width),
         _ => raw,
     }
@@ -304,7 +305,11 @@ impl StepEmitter for Dissector<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let bits = format!("((pb_c >> {}) & 0x{:x})", part.shift, mask(part.width));
-            let v = if part.signed { format!("pb_sext({}, {})", bits, part.width) } else { bits };
+            let v = match m.ty {
+                ValueType::Bool => format!("({} ~= 0)", bits),
+                _ if part.signed => format!("pb_sext({}, {})", bits, part.width),
+                _ => bits,
+            };
             out.line(format!("{} = {}", self.place(m), v));
             out.line(format!("pb_add(c, t, {}, pb_s, {})", self.key(m), self.place(m)));
         }

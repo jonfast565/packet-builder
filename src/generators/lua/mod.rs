@@ -34,6 +34,7 @@ impl Backend for LuaGenerator {
         out.line("");
         out.line("local M = { PbError = PbErr, PbSource = PbSource, PbReader = Reader }");
         self.emit_constants(&mut out, module);
+        packet::emit_kind_tables(&mut out, module);
         for u in &module.unions {
             out.line("");
             packet::emit_union(&mut out, u);

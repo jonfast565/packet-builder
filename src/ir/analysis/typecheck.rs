@@ -34,6 +34,7 @@ impl<'a> Ctx<'a> {
         match vt {
             ValueType::Int { .. } => Ok(Ty::Int),
             ValueType::Float { .. } => Ok(Ty::Float),
+            ValueType::Bool => Ok(Ty::Bool),
             ValueType::Mac => Err(format!("`{}` is a mac address and cannot be used in an expression", name)),
             ValueType::Packet(_) => Err(format!("`{}` is a nested packet and cannot be used in an expression", name)),
             ValueType::Str => Err(format!("`{}` is a string and cannot be used in an expression", name)),

@@ -62,6 +62,7 @@ pub fn declare_packet(out: &mut Out, module: &Module, p: &Packet) {
     out.line(format!("{};", encode_to_header(p)));
     super::json::declare_packet_json(out, p);
     super::stream::declare_streaming(out, module, p);
+    super::accessors::declare_accessors(out, module, p);
 }
 
 pub fn implement_packet(out: &mut Out, module: &Module, p: &Packet, boxes: &Boxes) {
@@ -144,4 +145,5 @@ pub fn implement_packet(out: &mut Out, module: &Module, p: &Packet, boxes: &Boxe
 
     super::json::implement_packet_json(out, p, boxes);
     super::stream::implement_streaming(out, module, p);
+    super::accessors::implement_accessors(out, module, p);
 }

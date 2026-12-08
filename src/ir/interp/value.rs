@@ -9,6 +9,7 @@ use crate::ir::{Member, Module, Packet, ValueType};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i128),
+    Bool(bool),
     Float(f64),
     Bytes(Vec<u8>),
     Str(String),
@@ -56,6 +57,7 @@ impl Value {
         match ty {
             ValueType::Int { .. } => Value::Int(0),
             ValueType::Float { .. } => Value::Float(0.0),
+            ValueType::Bool => Value::Bool(false),
             ValueType::Mac => Value::Bytes(vec![0; 6]),
             ValueType::Str => Value::Str(String::new()),
             ValueType::Packet(n) => match module.packets.iter().find(|p| &p.name == n) {
@@ -106,6 +108,7 @@ impl Value {
             Value::Int(v) => {
                 let _ = write!(out, "{}", v);
             }
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Float(v) if v.is_finite() => {
                 let _ = write!(out, "{:?}", v);
             }

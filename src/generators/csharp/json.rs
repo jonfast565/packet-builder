@@ -9,8 +9,9 @@ const INVARIANT: &str = "System.Globalization.CultureInfo.InvariantCulture";
 
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("({} ? \"true\" : \"false\")", v),
         ValueType::Int { .. } => format!("{}.ToString({})", v, INVARIANT),
-        ValueType::Float { .. } => format!("((double){}).ToString(\"R\", {})", v, INVARIANT),
+        ValueType::Float { .. } => format!("Pb.JsonF((double){})", v),
         ValueType::Mac => format!("Pb.JsonHex({})", v),
         ValueType::Str => format!("Pb.JsonStr({})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.ToJson()", v),
@@ -29,7 +30,7 @@ fn value(m: &Member, place: &str) -> String {
 pub fn emit_packet_json(out: &mut Out, p: &Packet) {
     out.line("");
     out.line(
-        "/// <summary>The value as JSON: numbers, bytes as hex strings, unions as {\"kind\", \"value\"}.</summary>",
+        "/// <summary>The value as JSON: numbers (null when not finite), bytes as hex strings, unions as {\"kind\", \"value\"}.</summary>",
     );
     out.line("public string ToJson()");
     out.open("{");

@@ -23,6 +23,14 @@ fn hex(out: &mut Out, p: &str, n: &str) {
 /// Print the value of `ty` in `slot`.
 fn value(out: &mut Out, module: &Module, ty: &ValueType, slot: &Slot) {
     match ty {
+        ValueType::Bool => {
+            out.open(format!("IF {} NOT = 0", slot.val));
+            disp(out, "true");
+            out.close("ELSE");
+            out.push();
+            disp(out, "false");
+            out.close("END-IF");
+        }
         ValueType::Int { signed, .. } => {
             out.line(format!("MOVE {} TO PB-X", slot.val));
             out.line(if *signed { "CALL \"PB-JI\"" } else { "CALL \"PB-JU\"" });

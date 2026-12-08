@@ -47,6 +47,10 @@ fn sext(raw: String, repr: Repr, width: u32) -> String {
 
 /// A value read as `repr`, stored in a member of type `ty`.
 pub fn into(v: String, repr: Repr, ty: &ValueType) -> String {
+    if *ty == ValueType::Bool {
+        // Any nonzero value is true.
+        return format!("({} !== {})", v, if repr == Repr::Big { "0n" } else { "0" });
+    }
     match (repr, is_big(ty)) {
         (Repr::Num, true) => format!("BigInt({})", v),
         (Repr::Big, false) if matches!(ty, ValueType::Int { .. }) => format!("Number({})", v),
@@ -68,6 +72,9 @@ pub fn extract(var: &str, repr: Repr, shift: u32, width: u32, signed: bool) -> (
 fn read_elem(scope: &Scope<'_, TypeScript>, codec: &Codec, ty: &ValueType) -> (String, Repr) {
     let (raw, repr) = match codec {
         Codec::Bytes { .. } | Codec::Bits { .. } => read_raw(codec, codec.bits()),
+        Codec::Float { width: 16, endian } => {
+            return (format!("pbF16ToF32(pb_r.readUint(2, {}))", TypeScript::little(endian)), Repr::Other);
+        }
         Codec::Float { width, endian } => {
             let f = if *width == 32 { "readF32" } else { "readF64" };
             return (format!("pb_r.{}({})", f, TypeScript::little(endian)), Repr::Other);

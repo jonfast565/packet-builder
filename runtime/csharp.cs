@@ -788,6 +788,61 @@
 
         public static string JsonHex(ReadOnlyMemory<byte> b) => JsonHex(b.ToArray());
 
+        /// <summary>A float for ToJson: its shortest text, or null when it is not finite.</summary>
+        public static string JsonF(double v) =>
+            double.IsFinite(v) ? v.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "null";
+
+        /// <summary>An IEEE 754 half-precision value (float16) as a float (exact).</summary>
+        public static float F16ToF32(ulong bits)
+        {
+            int h = (int)(bits & 0xFFFF);
+            float sign = (h & 0x8000) != 0 ? -1.0f : 1.0f;
+            int exp = (h >> 10) & 0x1f;
+            float frac = h & 0x3ff;
+            if (exp == 0) return sign * frac * MathF.ScaleB(1.0f, -24);
+            if (exp == 31) return frac == 0 ? sign * float.PositiveInfinity : float.NaN;
+            return sign * (1024.0f + frac) * MathF.ScaleB(1.0f, exp - 25);
+        }
+
+        /// <summary>The half-precision bits of f, rounded to nearest, ties to even; too
+        /// large becomes infinity, too small (signed) zero, and every NaN 0x7e00.</summary>
+        public static ulong F32ToF16(float f)
+        {
+            uint x = unchecked((uint)BitConverter.SingleToInt32Bits(f));
+            uint sign = (x >> 16) & 0x8000;
+            int e = (int)((x >> 23) & 0xff);
+            uint m = x & 0x7fffff;
+            if (e == 0xff) return m != 0 ? 0x7e00UL : sign | 0x7c00;
+            int e16 = e - 112;
+            if (e16 >= 31) return sign | 0x7c00;
+            uint half, rem, halfway;
+            if (e16 <= 0)
+            {
+                if (e16 < -10) return sign;
+                int shift = 14 - e16;
+                uint mm = m | 0x800000;
+                half = mm >> shift;
+                rem = mm & ((1u << shift) - 1);
+                halfway = 1u << (shift - 1);
+            }
+            else
+            {
+                half = ((uint)e16 << 10) | (m >> 13);
+                rem = m & 0x1fff;
+                halfway = 0x1000;
+            }
+            if (rem > halfway || (rem == halfway && (half & 1) == 1)) half++;
+            return sign | half;
+        }
+
+        /// <summary>v rounded half away from zero and clamped to lo..hi, for scale
+        /// setters; NaN gives 0.</summary>
+        public static long Scaled(double v, long lo, long hi)
+        {
+            if (double.IsNaN(v)) return 0;
+            return (long)Math.Clamp(Math.Round(v, MidpointRounding.AwayFromZero), (double)lo, (double)hi);
+        }
+
         /// <summary>A JSON string literal (for ToJson).</summary>
         public static string JsonStr(string s)
         {
@@ -818,7 +873,7 @@
 
         /// <summary>Checksum algo of buf[from..to) with buf[holeFrom..holeTo) as
         /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-        /// 12: sum16, 13: sum32_fold16, 14: Adler-32.</summary>
+        /// 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.</summary>
         public static ulong Checksum(int algo, byte[] buf, long from, long to, long holeFrom, long holeTo)
         {
             ulong At(long i) => i >= holeFrom && i < holeTo ? 0UL : buf[i];
@@ -841,6 +896,16 @@
                     }
                 }
                 return (crc ^ p.XorOut) & mask;
+            }
+            if (algo == 15)
+            {
+                ulong crc = ulong.MaxValue;
+                for (long i = from; i < to; i++)
+                {
+                    crc ^= At(i);
+                    for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xC96C5795D7870F42UL : crc >> 1;
+                }
+                return ~crc;
             }
             ulong a = algo == 14 ? 1UL : 0UL, b = 0;
             for (long i = from; i < to; i++)

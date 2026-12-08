@@ -162,6 +162,8 @@ fields. `//` starts a comment.
 | `uint8` `uint16` `uint32` `uint64`, `int8` ... `int64` | byte-aligned integers in the packet's (or field's) byte order |
 | `u1` ... `u64`, `i2` ... `i64` | **integers of any bit width**, read most-significant-bit first from the bit stream, with no alignment requirement |
 | `float32` `float64` | IEEE 754, byte aligned |
+| `float16` | IEEE 754 half precision on the wire (2 bytes, byte aligned), a 32-bit float in memory; encoding rounds to nearest, ties to even (too large becomes infinity, and every NaN is written as `7e00`) |
+| `bool` | one byte holding a boolean: decoding reads any nonzero byte as true, encoding writes 1 or 0; one bit inside a `bitfield` (`ready bool`). Bools cannot be arrays, derived, checked or tagged; in expressions they are conditions (`calc both bool = a and b`) |
 | `uleb128` (alias `varint`), `sleb128`, `zigzag`, `vlq`, `quic_varint`, `varint15` | **variable-length integers**, see [Variable-length integers](#variable-length-integers) |
 | `macaddress` | 6 bytes |
 | `datetime` | 64-bit signed integer |
@@ -222,6 +224,7 @@ packet Flags8 {
 * The container can be any integer type, including a `uN`: TCP's nine flag
   bits are `flags bitfield u9 { ns u1, cwr u1, ... fin u1 }`.
 * Signed members (`delta i5`) are sign-extended.
+* A `bool` member is one bit: `flags bitfield uint8 { syn bool, ack bool, _ u6 }`.
 * Members become ordinary fields of the packet (`p.one`, `p.two`, ...).
 
 **Padding.** A field or member named `_` is not stored. It is skipped when
@@ -741,6 +744,31 @@ packet RateInfo be {
 * It cannot be used anywhere else: a field's length or a union selector uses
   it through a calculated field.
 
+### Scaled values
+
+`scale a` (and optionally `offset b`) after an integer field's type says the
+raw integer stands for a real number, `raw * a + b`:
+
+```
+packet Reading be {
+  temp int16 scale 0.1 offset -40,    // 0.1 degree steps from -40
+  gain uint8 scale -0.5,
+  bits bitfield uint8 { level u4 scale 0.25, _ u4 }
+}
+```
+
+The field still holds the raw integer (on the wire, in `to_json` and in
+`decode` output), and generated packets gain two accessors per scaled field:
+`<field>_value()` gives `raw * a + b` as a 64-bit float, and
+`set_<field>_value(v)` stores `(v - b) / a` rounded to the nearest integer,
+halves away from zero, clamped to the field's range (NaN stores 0). Names
+follow each language's casing (`temp_value`, `TempValue`, `tempValue`); C and
+Fortran, where they are free functions, name the getter `P_get_temp_value`,
+and COBOL generates programs `P<k>-<PACKET>-TEMP-VALUE` / `-SET-TEMP-VALUE`
+that pass the value in `PB-FZ` / `PB-FX`. Scales
+apply to single integers and bitfield members of at most 32 bits; `scale` and
+`offset` are not reserved words.
+
 ### Derived fields and checksums
 
 A field can say how its value follows from the rest of the packet. Encoding
@@ -773,6 +801,7 @@ packet Ipv4Header be {
 | `internet` | the RFC 1071 ones' complement checksum (IPv4, TCP, UDP, ICMP) |
 | `fletcher16`, `sum8`, `xor8` | Fletcher-16, byte sum and byte XOR |
 | `adler32` | Adler-32 (RFC 1950, the zlib checksum) |
+| `crc64` | CRC-64/XZ (the ECMA-182 polynomial reflected, all-ones initial value and final XOR; `crc64("123456789")` is `0x995dc9bbdf1939fa`), for a `uint64` field |
 | `sum16` | byte sum modulo 65536 |
 | `sum32_fold16` | sum of big-endian 32-bit words (the last one zero-padded) modulo 2^32, then its two 16-bit halves added modulo 65536 |
 
@@ -887,7 +916,33 @@ A named range also converts to its parent (`From`) and back (`TryFrom`), and a
 `flags` category gets `<Name>Set`, a word of its bits that keeps the bits it
 does not name (`contains`, `with`, `without`, `set`, `flags()`). A packet field
 tagged `: Category` keeps the raw integer and gains `<field>_kind()` (the member,
-if the category names the value) and `set_<field>_kind()`.
+if the category names the value) and `set_<field>_kind()`. C++ does the same
+with its `enum class` (`std::optional<Color> color_kind()`).
+
+**In the other languages**, categories stay plain constants (so existing code
+that uses them as integers keeps working), and a tagged field gets name-based
+accessors: the getter returns the name as written in the description
+(`"blue"`; for a value with aliases, the first declared) or the language's
+null when the value has none, and the setter takes any member name, aliases
+included, stores its value and returns true (false, with the field unchanged,
+for an unknown name). These are the same names `encode --json` accepts.
+
+| language | getter / setter for `color : Color` |
+|----------|--------------------------------------|
+| C | `const char *P_get_color_kind(const P *)` (NULL), `bool P_set_color_kind(P *, const char *)` |
+| Go | `ColorKind() (name string, ok bool)`, `SetColorKind(name string) bool` |
+| Python | `color_kind() -> Optional[str]`, `set_color_kind(name) -> bool` |
+| TypeScript | `colorKind(): "red" \| "green" \| ... \| undefined`, `setColorKind(name): boolean` |
+| Java / C# | `colorKind()` / `ColorKind()` (null), `setColorKind` / `SetColorKind` returning a boolean |
+| Swift | `colorKind: String?`, `setColorKind(_:) -> Bool` |
+| Zig | `colorKind() ?[]const u8`, `setColorKind(name) bool` |
+| Pascal | `ColorKind: string` (`''`), `SetColorKind(const pbName: string): Boolean` |
+| Lua | `p:color_kind()` (nil), `p:set_color_kind(name)` |
+| Fortran | `P_get_color_kind(p)` (`''`), `P_set_color_kind(p, name)` (logical) |
+| Ada | `Color_Kind (P) return String` (`""`), `Set_Color_Kind (P, Name) return Boolean` |
+| COBOL | level-88 names on the field (`88 COLOR-IS-BLUE VALUE 3.`), and programs `P<k>-<PACKET>-COLOR-KIND` / `-SET-COLOR-KIND` with the name in `PB-KNAME` and the result in `PB-A1` |
+
+An accessor whose name would clash with a member is left out.
 
 ### Validation
 
@@ -918,9 +973,13 @@ packet Flap be {
   ignored) or `"RIFF"` for the UTF-8 bytes of a text (JSON escapes such as
   `\u0001` work). The buffer must hold exactly those bytes, so a length
   read from the data is checked too; a fixed length that differs from the
-  sequence is a compile error. Unlike integer magic values, generated
-  structs start with an empty buffer, so set it before encoding; `decode`
-  and `encode` (the interpreter) start it out holding the sequence.
+  sequence is a compile error. Like integer magic values, the buffer starts
+  out holding the sequence. Where buffers can share read-only data it is a
+  constant (C, C++ views, Rust zero-copy, Zig, Swift, Python, Lua, COBOL);
+  languages whose buffers are mutable and not copy-on-write give each packet
+  its own copy (Go, Java, C#, TypeScript, Pascal, Ada, owned Rust and C++
+  buffers). Fortran cannot give allocatable components a default, so packets
+  with magic sequences get `<T>_init(p)`, which sets every default.
 
   ```
   packet Png be { signature bytes[8] == x"89 50 4e 47 0d 0a 1a 0a", ... }

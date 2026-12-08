@@ -5,10 +5,11 @@ use std::path::Path;
 use std::process::Command;
 
 use packet_builder::Language;
+use packet_builder::generators::common::accessors;
 use packet_builder::generators::cpp::{Types, ident, is_heap_free};
-use packet_builder::ir::Module;
+use packet_builder::ir::{Member, Module, Packet};
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal, set_literal_for, which};
 
 pub struct CppTarget;
 
@@ -163,12 +164,23 @@ static void h_run(const h_case& c, const h_hooks<P>& h) {
 }
 "#;
 
+/// The stem of member `m`'s accessors (`<stem>_kind`), or None when the
+/// generator leaves them out because a member already has one of their names.
+fn accessor_stem(p: &Packet, m: &Member, what: &str) -> Option<String> {
+    let stem = ident(&m.name).trim_end_matches('_').to_string();
+    let (get, set) = (format!("{}_{}", stem, what), format!("set_{}_{}", stem, what));
+    (!p.members.iter().any(|x| ident(&x.name) == get || ident(&x.name) == set)).then_some(stem)
+}
+
+/// The key of a case's hooks: packet, arguments, version, and whether it starts from defaults.
+type HookKey = (String, Vec<i64>, Option<u32>, bool);
+
 impl CppTarget {
     /// Names of the shared hook functions of one (packet, arguments, version) kind.
-    fn hooks(s: &mut String, module: &Module, cases: &[Case]) -> HashMap<(String, Vec<i64>, Option<u32>), usize> {
-        let mut kinds: HashMap<(String, Vec<i64>, Option<u32>), usize> = HashMap::new();
+    fn hooks(s: &mut String, module: &Module, cases: &[Case]) -> HashMap<HookKey, usize> {
+        let mut kinds: HashMap<HookKey, usize> = HashMap::new();
         for c in cases {
-            let key = (c.packet.clone(), c.args.clone(), c.version);
+            let key = (c.packet.clone(), c.args.clone(), c.version, c.defaults);
             if kinds.contains_key(&key) {
                 continue;
             }
@@ -183,14 +195,22 @@ impl CppTarget {
             let set_w = version.map_or(String::new(), |(v, min, latest)| {
                 format!("if (auto s = w.set_version({}, {}, {}); !s) return s; ", v, min, latest)
             });
-            let _ = writeln!(
-                s,
-                "static pb::Result<{0}> h_dec{1}(pb::Reader& r) {{ {2}return {0}::decode_from(r{3}); }}",
-                name,
-                k,
-                set_r,
-                c.more_args()
-            );
+            if c.defaults {
+                let _ = writeln!(
+                    s,
+                    "static pb::Result<{0}> h_dec{1}(pb::Reader&) {{ return pb::Result<{0}>({0}{{}}); }}",
+                    name, k
+                );
+            } else {
+                let _ = writeln!(
+                    s,
+                    "static pb::Result<{0}> h_dec{1}(pb::Reader& r) {{ {2}return {0}::decode_from(r{3}); }}",
+                    name,
+                    k,
+                    set_r,
+                    c.more_args()
+                );
+            }
             let _ = writeln!(
                 s,
                 "static pb::Status h_enc{1}(const {0}& p, pb::Writer& w) {{ {2}return p.encode(w{3}); }}",
@@ -243,28 +263,54 @@ impl Target for CppTarget {
         for c in cases {
             let p = packet(module, &c.packet);
             let name = ident(&p.name);
-            let k = kinds[&(c.packet.clone(), c.args.clone(), c.version)];
+            let k = kinds[&(c.packet.clone(), c.args.clone(), c.version, c.defaults)];
             let (from, to) = c.unread.unwrap_or((0, 0));
             let heap_free = zero_copy && is_heap_free(module, p, &types);
-            let mutate = if c.set.is_empty() {
-                format!("h_nop<{}>", name)
-            } else {
-                let mut m = format!("+[]({}& p) {{ ", name);
-                for (path, v) in &c.set {
-                    let target = super::accessor(module, p, path, |_, m| ident(&m.name));
-                    if v.is_string() {
-                        let _ = write!(m, "p.{} = {}; ", target, set_literal(v));
-                    } else {
-                        let _ = write!(
-                            m,
-                            "p.{0} = static_cast<std::remove_cvref_t<decltype(p.{0})>>({1}); ",
-                            target,
-                            set_literal(v)
-                        );
-                    }
+            let mut m = String::new();
+            // Getters feed setters: re-encoding must still give the input.
+            for (member, _) in accessors::category_members(module, p) {
+                if let Some(stem) = accessor_stem(p, member, "kind") {
+                    let _ = write!(m, "if (auto k = p.{0}_kind()) p.set_{0}_kind(*k); ", stem);
                 }
-                m + "}"
-            };
+            }
+            for (member, _) in accessors::scaled_members(p) {
+                if let Some(stem) = accessor_stem(p, member, "value") {
+                    let _ = write!(m, "p.set_{0}_value(p.{0}_value()); ", stem);
+                }
+            }
+            for (path, v) in &c.set {
+                let target = super::accessor(module, p, path, |_, m| ident(&m.name));
+                if v.is_string() {
+                    let _ = write!(m, "p.{} = {}; ", target, set_literal(v));
+                } else {
+                    let member = super::resolve_path(module, p, path).last().unwrap().1;
+                    let _ = write!(
+                        m,
+                        "p.{0} = static_cast<std::remove_cvref_t<decltype(p.{0})>>({1}); ",
+                        target,
+                        set_literal_for(v, member)
+                    );
+                }
+            }
+            for (field, kind) in &c.set_kind {
+                let member = super::member(p, field);
+                let cat = module.categories.iter().find(|x| Some(&x.name) == member.category.as_ref()).unwrap();
+                let value = cat.members.iter().find(|x| &x.name == kind).unwrap().value;
+                let stem = accessor_stem(p, member, "kind").expect("a kind setter");
+                let _ = write!(
+                    m,
+                    "p.set_{}_kind(*{}_from_number(static_cast<std::underlying_type_t<{}>>({}LL))); ",
+                    stem,
+                    ident(&cat.name),
+                    ident(&cat.name),
+                    value
+                );
+            }
+            for (field, v) in &c.set_value {
+                let stem = accessor_stem(p, super::member(p, field), "value").expect("a value setter");
+                let _ = write!(m, "p.set_{}_value({:?}); ", stem, v);
+            }
+            let mutate = if m.is_empty() { format!("h_nop<{}>", name) } else { format!("+[]({}& p) {{ {}}}", name, m) };
             let stream = if c.args.is_empty() {
                 let frame = if super::has_frame(module, p) { format!("h_frame{}", k) } else { "nullptr".into() };
                 format!("h_try{}, {}", k, frame)

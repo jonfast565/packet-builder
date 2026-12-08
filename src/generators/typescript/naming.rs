@@ -130,7 +130,8 @@ const TYPE_RESERVED: &[&str] = &[
 ];
 
 /// Constants of the runtime, which upper-case constant names must avoid.
-const CONST_RESERVED: &[&str] = &["PB_MAX_DEPTH", "PB_MASK64", "PB_UTF8", "PB_UTF8_OUT", "PB_ENCODINGS", "PB_CRC"];
+const CONST_RESERVED: &[&str] =
+    &["PB_MAX_DEPTH", "PB_MASK64", "PB_UTF8", "PB_UTF8_OUT", "PB_ENCODINGS", "PB_CRC", "PB_F32"];
 
 /// A member's property name.
 pub fn ident(name: &str) -> String {
@@ -156,6 +157,7 @@ pub fn is_big(ty: &ValueType) -> bool {
 /// The TypeScript type of one value of `ty`.
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "boolean".into(),
         ValueType::Int { .. } if is_big(ty) => "bigint".into(),
         ValueType::Int { .. } | ValueType::Float { .. } => "number".into(),
         ValueType::Mac => "Uint8Array".into(),
@@ -186,9 +188,13 @@ pub fn zero(ty: &ValueType) -> &'static str {
 /// The value a new instance's member starts with.
 pub fn member_default(m: &Member) -> String {
     match &m.array {
-        Some(_) if m.ty.is_byte() => "new Uint8Array(0)".into(),
+        Some(_) if m.ty.is_byte() => match m.magic_bytes() {
+            Some(b) => byte_list(b),
+            None => "new Uint8Array(0)".into(),
+        },
         Some(_) => "[]".into(),
         None => match &m.ty {
+            ValueType::Bool => "false".into(),
             ValueType::Int { .. } => int_literal(&magic_literal(m).unwrap_or_else(|| "0".into()), &m.ty),
             ValueType::Float { .. } => "0".into(),
             ValueType::Mac => "new Uint8Array(6)".into(),
@@ -197,6 +203,36 @@ pub fn member_default(m: &Member) -> String {
             ValueType::Str => "\"\"".into(),
         },
     }
+}
+
+/// `temp_c` → `tempC`: a member name in camel case.
+fn camel(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = false;
+    for ch in name.chars() {
+        if ch == '_' && !out.is_empty() {
+            upper = true;
+        } else if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// The getter and setter of an accessor of member `m` (`colorKind`,
+/// `setColorKind` for suffix `Kind`), or None when either would clash with
+/// a member's property.
+pub fn accessor_names(p: &Packet, m: &Member, suffix: &str) -> Option<(String, String)> {
+    let stem = camel(&m.name);
+    let getter = format!("{}{}", stem, suffix);
+    let mut upper = stem.chars();
+    let first = upper.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+    let setter = format!("set{}{}{}", first, upper.as_str(), suffix);
+    let clash = |n: &str| MEMBER_RESERVED.contains(&n) || p.members.iter().any(|x| ident(&x.name) == n);
+    (!clash(&getter) && !clash(&setter)).then_some((getter, setter))
 }
 
 /// `new Uint8Array([0x0d, 0x0a])`

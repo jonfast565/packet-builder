@@ -7,8 +7,9 @@ use crate::ir::{Member, Packet, Union, ValueType};
 
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("(\"true\" if {} else \"false\")", v),
         ValueType::Int { .. } => format!("str({})", v),
-        ValueType::Float { .. } => format!("repr(float({}))", v),
+        ValueType::Float { .. } => format!("_pb_json_f({})", v),
         ValueType::Mac => format!("_pb_json_hex({})", v),
         ValueType::Str => format!("json.dumps({})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.to_json()", v),

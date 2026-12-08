@@ -14,6 +14,9 @@ fn write_elem(scope: &Scope<'_, Zig>, out: &mut Out, codec: &Codec, v: &str) {
             out.line(format!("try pb_w.writeUint(pbToBits({}), {}, {});", v, nbytes, Zig::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("try pb_w.writeBits(pbToBits({}), {});", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("try pb_w.writeUint(pbF32ToF16({}), 2, {});", v, Zig::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("try pb_w.writeUint(@as(u32, @bitCast({})), 4, {});", v, Zig::little(endian)))
         }

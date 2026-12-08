@@ -311,6 +311,10 @@ impl Conv<'_> {
     fn scalar(&self, ty: &ValueType, category: Option<&str>, json: &Json, path: &str) -> Result<Value, String> {
         match ty {
             ValueType::Int { .. } => self.int(category, json, path).map(Value::Int),
+            ValueType::Bool => match json {
+                Json::Bool(b) => Ok(Value::Bool(*b)),
+                _ => Err(format!("{}: expected true or false, found {}", path, json.describe())),
+            },
             ValueType::Float { .. } => match json {
                 Json::Int(v) => Ok(Value::Float(*v as f64)),
                 Json::Float(v) => Ok(Value::Float(*v)),

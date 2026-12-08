@@ -1,6 +1,7 @@
 //! COBOL: the generated file is a whole program. Its main program reads a
 //! `.dat` file with one case per line (`<Packet> <hex or -> [@version]
-//! [!argument]... [%program] [path=integer | path=#hex]...`) and prints the two JSON lines per case.
+//! [!argument]... [%program] [+] [path=integer | path=#hex | path=~bits]...`; `+` encodes the default value, `#hex` on a
+//! field with a category calls its kind setter and `~bits` on a scaled field its value setter) and prints the two JSON lines per case.
 //! A source case (`%HX-SRC-<n>`) is decoded through a source that program
 //! sets up: `HX-FETCH` serves the line's bytes in pages and refuses the
 //! case's unread range. Those programs follow the `.dat` lines, after a
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use packet_builder::Language;
-use packet_builder::ir::Module;
+use packet_builder::ir::{Member, Module, ValueType};
 use serde_json::Value;
 
 use super::{Case, Target, run, which};
@@ -69,11 +70,25 @@ fn cobc() -> Option<PathBuf> {
     }
 }
 
-fn set_value(v: &Value) -> String {
-    match v {
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => format!("#{}", s.bytes().map(|b| format!("{:02x}", b)).collect::<String>()),
-        other => panic!("set values must be numbers or strings, got {}", other),
+/// `#hex`: a string (or a category member's name) as the `.dat` file
+/// spells it.
+fn hex_text(s: &str) -> String {
+    format!("#{}", s.bytes().map(|b| format!("{:02x}", b)).collect::<String>())
+}
+
+/// `~bits`: a real number as the bits of a FLOAT-LONG.
+fn real(f: f64) -> String {
+    format!("~{}", f.to_bits() as i64)
+}
+
+/// A `set` value for member `m`: floats as their bits, bools as 0 or 1.
+fn set_value(v: &Value, m: &Member) -> String {
+    match (v, &m.ty) {
+        (Value::Number(n), ValueType::Float { .. }) => real(n.as_f64().expect("number")),
+        (Value::Number(n), _) => n.to_string(),
+        (Value::Bool(b), _) => u8::from(*b).to_string(),
+        (Value::String(s), _) => hex_text(s),
+        (other, _) => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
 }
 
@@ -86,7 +101,7 @@ impl Target for CobolTarget {
         cobc().is_none().then(|| "cobc (GnuCOBOL) not found (set $COBC)".into())
     }
 
-    fn harness(&self, _module: &Module, cases: &[Case], _zero_copy: bool) -> String {
+    fn harness(&self, module: &Module, cases: &[Case], _zero_copy: bool) -> String {
         let mut s = String::from("* packet-builder test vectors\n");
         let mut programs = String::new();
         for (n, c) in cases.iter().enumerate() {
@@ -105,8 +120,20 @@ impl Target for CobolTarget {
                 }
                 programs.push_str(&source_program(n, c));
             }
+            if c.defaults {
+                s.push_str(" +");
+            }
+            let p = super::packet(module, &c.packet);
             for (path, v) in &c.set {
-                let _ = write!(s, " {}={}", path, set_value(v));
+                let m = super::resolve_path(module, p, path).last().expect("member path").1;
+                let _ = write!(s, " {}={}", path, set_value(v, m));
+            }
+            // The `-RUN` program calls the kind and value setters for these.
+            for (name, kind) in &c.set_kind {
+                let _ = write!(s, " {}={}", name, hex_text(kind));
+            }
+            for (name, v) in &c.set_value {
+                let _ = write!(s, " {}={}", name, real(*v));
             }
             s.push('\n');
         }

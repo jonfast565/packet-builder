@@ -52,6 +52,8 @@
     { "name": "extreme magic values wrong", "packet": "Extremes", "hex": "1032547698badcfe fd",
       "error_kind": "constraint", "error_path": "Extremes.neg" },
 
+    { "name": "magic values are the defaults", "packet": "MagicDefaults", "hex": "89504e47 4f4b 02 0141 beef",
+      "defaults": true },
     { "name": "magic bytes", "packet": "MagicBytes", "hex": "89504e47 4f4b 02 0141 01 ff",
       "expect": { "sig": "89504e47", "tag": "4f4b", "word": "0141", "note": "ff" } },
     { "name": "magic bytes wrong", "packet": "MagicBytes", "hex": "89504e46 4f4b 02 0141 01 ff",

@@ -133,6 +133,11 @@ public func pbJsonHex<S: Sequence>(_ b: S) -> String where S.Element == UInt8 {
     return out
 }
 
+/// A float for `toJson`: its shortest spelling, or `null` when it is not finite.
+public func pbJsonF<T: BinaryFloatingPoint & LosslessStringConvertible>(_ v: T) -> String {
+    return v.isFinite ? "\(v)" : "null"
+}
+
 /// A JSON string literal (for `toJson`).
 public func pbJsonStr(_ s: String) -> String {
     var out = "\""
@@ -1092,7 +1097,7 @@ let pbCrc: [(Int, UInt64, UInt64, Bool, UInt64)] = [
 
 /// Checksum `algo` of `buf[from..<to]`, with `buf[holeFrom..<holeTo]` as
 /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
 func pbChecksum(_ algo: Int, _ buf: [UInt8], _ from: Int, _ to: Int, _ holeFrom: Int, _ holeTo: Int) -> UInt64 {
     var bytes: [UInt64] = []
     if from < to {
@@ -1154,9 +1159,79 @@ func pbChecksum(_ algo: Int, _ buf: [UInt8], _ from: Int, _ to: Int, _ holeFrom:
             b = (b + a) % 65521
         }
         return (b << 16) | a
+    case 15:
+        var crc = UInt64.max
+        for b in bytes {
+            crc ^= b
+            for _ in 0..<8 {
+                crc = crc & 1 != 0 ? (crc >> 1) ^ 0xc96c_5795_d787_0f42 : crc >> 1
+            }
+        }
+        return ~crc
     default:
         return bytes.reduce(0) { $0 ^ $1 }
     }
+}
+
+/// An IEEE 754 half-precision value (`float16`) as a Float (exact).
+func pbF16ToF32(_ v: UInt64) -> Float {
+    let h = UInt32(truncatingIfNeeded: v) & 0xffff
+    let sign = (h & 0x8000) << 16
+    var exp = (h >> 10) & 0x1f
+    var frac = h & 0x3ff
+    if exp == 31 {
+        return frac == 0 ? Float(bitPattern: sign | 0x7f80_0000) : Float.nan
+    }
+    if exp == 0 {
+        if frac == 0 {
+            return Float(bitPattern: sign)
+        }
+        // Subnormal: normalise the fraction.
+        exp = 113
+        while frac & 0x400 == 0 {
+            frac <<= 1
+            exp -= 1
+        }
+        return Float(bitPattern: sign | (exp << 23) | ((frac & 0x3ff) << 13))
+    }
+    return Float(bitPattern: sign | ((exp + 112) << 23) | (frac << 13))
+}
+
+/// The half-precision bits of `f`, rounded to nearest, ties to even; too large
+/// becomes infinity, too small (signed) zero, and every NaN 0x7e00.
+func pbF32ToF16(_ f: Float) -> UInt64 {
+    let x = f.bitPattern
+    let sign = UInt64((x >> 16) & 0x8000)
+    let e = Int((x >> 23) & 0xff)
+    let m = x & 0x7f_ffff
+    if e == 0xff {
+        return m != 0 ? 0x7e00 : sign | 0x7c00
+    }
+    let e16 = e - 112
+    if e16 >= 31 {
+        return sign | 0x7c00
+    }
+    var half: UInt32
+    let rem: UInt32
+    let halfway: UInt32
+    if e16 <= 0 {
+        if e16 < -10 {
+            return sign
+        }
+        let shift = UInt32(14 - e16)
+        let mm = m | 0x80_0000
+        half = mm >> shift
+        rem = mm & ((1 << shift) - 1)
+        halfway = 1 << (shift - 1)
+    } else {
+        half = (UInt32(e16) << 10) | (m >> 13)
+        rem = m & 0x1fff
+        halfway = 0x1000
+    }
+    if rem > halfway || (rem == halfway && half & 1 == 1) {
+        half += 1
+    }
+    return sign | UInt64(half)
 }
 
 /// A frame length computed from a header (`frameLen`): an error when negative.

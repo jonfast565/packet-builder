@@ -217,7 +217,20 @@ function Reader:read_bytes(n)
   return s
 end
 
+-- An IEEE 754 half-precision value (float16 bits) as a float (exact).
+local function pb_f16_to_f32(h)
+  local sign = (h & 0x8000 ~= 0) and -1.0 or 1.0
+  local e, f = (h >> 10) & 0x1f, h & 0x3ff
+  if e == 0 then return sign * f * 2.0 ^ -24 end
+  if e == 31 then
+    if f == 0 then return sign * math.huge end
+    return 0.0 / 0.0
+  end
+  return sign * (1024 + f) * 2.0 ^ (e - 25)
+end
+
 function Reader:read_float(width, little)
+  if width == 16 then return pb_f16_to_f32(self:read_uint(2, little)) end
   local raw = self:read_bytes(width // 8)
   return (string.unpack((little and "<" or ">") .. (width == 32 and "f" or "d"), raw))
 end
@@ -371,6 +384,8 @@ local PB_CRC = {
 -- Checksum `algo` of the input between two bit positions (whole bytes); the
 -- bytes between hole_from and hole_to count as zero. From a source that
 -- cannot be read, the checksum of zeros (which then fails to match).
+-- 0-7: CRCs (PB_CRC), 8: Internet checksum, 9: Fletcher-16, 10: sum8,
+-- 11: xor8, 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
 function Reader:checksum(algo, from, to, hole_from, hole_to)
   local s, e, hs, he = from // 8, to // 8, hole_from // 8, hole_to // 8
   local data, base = self.data, 0
@@ -433,6 +448,16 @@ function Reader:checksum(algo, from, to, hole_from, hole_to)
       b = (b + a) % 65521
     end
     return (b << 16) | a
+  elseif algo == 15 then
+    -- CRC-64/XZ (`>>` is a logical shift on Lua integers).
+    local crc = -1
+    for i = s, e - 1 do
+      crc = crc ~ byte(i)
+      for _ = 1, 8 do
+        if crc & 1 ~= 0 then crc = (crc >> 1) ~ 0xC96C5795D7870F42 else crc = crc >> 1 end
+      end
+    end
+    return ~crc
   end
   local x = 0
   for i = s, e - 1 do x = x ~ byte(i) end

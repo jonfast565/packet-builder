@@ -14,11 +14,21 @@ fn write_elem(scope: &Scope<'_, Python>, out: &mut Out, codec: &Codec, ty: &Valu
         ValueType::Mac => out.line(format!("pb_w.check_len(len({}), 6)", v)),
         _ => {}
     }
+    let bool_v;
+    let v = if *ty == ValueType::Bool {
+        bool_v = format!("(1 if {} else 0)", v);
+        bool_v.as_str()
+    } else {
+        v
+    };
     match codec {
         Codec::Bytes { nbytes, endian } => {
             out.line(format!("pb_w.write_uint({}, {}, {})", v, nbytes, Python::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("pb_w.write_bits({}, {})", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pb_w.write_uint(_pb_f32_to_f16({}), 2, {})", v, Python::little(endian)))
+        }
         Codec::Float { width, endian } => {
             out.line(format!("pb_w.write_bytes(struct.pack(\"{}\", {}))", float_format(*width, endian), v));
         }
@@ -127,6 +137,10 @@ impl StepEmitter for Encoder<'_> {
 
     fn write_derived(&self, out: &mut Out, m: &Member, codec: &Codec, at: Option<Mark>) {
         let v = format!("pbc_{}", m.name);
+        if m.ty == (ValueType::Int { width: 64, signed: false }) {
+            // The i64 value's bits, like the other languages' casts.
+            out.line(format!("{} &= 0xFFFFFFFFFFFFFFFF", v));
+        }
         if let ValueType::Int { width, signed } = &m.ty {
             if *signed {
                 out.line(format!("pb_w.check_i({}, {})", v, width));
@@ -247,8 +261,11 @@ impl StepEmitter for Encoder<'_> {
         out.line("pb_c = 0");
         for part in parts {
             let m = self.scope.member(part.member);
-            let place = format!("p.{}", ident(&m.name));
-            if part.signed {
+            let mut place = format!("p.{}", ident(&m.name));
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                place = format!("(1 if {} else 0)", place);
+            } else if part.signed {
                 out.line(format!("pb_w.check_i({}, {})", place, part.width));
             } else {
                 out.line(format!("pb_w.check_u({}, {})", place, part.width));

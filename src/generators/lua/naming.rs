@@ -1,7 +1,7 @@
 //! Lua identifiers, default values and the `Dialect` marker.
 
 use crate::generators::common::Dialect;
-use crate::generators::common::lua::{LuaDialect, index, is_keyword};
+use crate::generators::common::lua::{LuaDialect, byte_string, index, is_keyword};
 use crate::ir::{Member, Packet, ValueType};
 
 /// Marker for the Lua dialect of the shared expression scope; its
@@ -46,7 +46,9 @@ pub fn int_literal(v: i64, signed: bool) -> String {
 /// The value member `m` starts with.
 pub fn default_value(m: &Member) -> String {
     match (&m.array, &m.ty) {
-        (Some(_), ty) if ty.is_byte() => "\"\"".into(),
+        (_, ValueType::Bool) => "false".into(),
+        // Lua strings are immutable values: the magic bytes cost nothing.
+        (Some(_), ty) if ty.is_byte() => m.magic_bytes().map(byte_string).unwrap_or_else(|| "\"\"".into()),
         (Some(_), _) => "{}".into(),
         (None, ValueType::Int { signed, .. }) => {
             m.magic().map(|v| int_literal(v, *signed)).unwrap_or_else(|| "0".into())

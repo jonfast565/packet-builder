@@ -4,6 +4,7 @@
 //! (Fortran has no exceptions), so every fallible statement is followed by
 //! a return.
 
+mod accessors;
 mod decode;
 mod encode;
 mod expr;
@@ -13,7 +14,9 @@ mod naming;
 mod packet;
 mod stream;
 
-pub use naming::{component, int_kind, kind_bits, module_name, real_kind, type_name};
+pub use naming::{
+    Accessor, accessor_name, component, init_name, int_kind, kind_bits, module_name, needs_init, real_kind, type_name,
+};
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -66,6 +69,9 @@ fn type_names(module: &Module) -> Names {
         for suffix in ["decode", "decode_from", "encode", "encode_to", "to_json", "json_to", "try_decode", "frame_len"]
         {
             names.take(&format!("{}_{}", t, suffix));
+        }
+        for n in accessors::names(module, p) {
+            names.take(&n);
         }
     }
     names

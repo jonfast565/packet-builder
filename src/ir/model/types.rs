@@ -6,6 +6,10 @@ pub enum ValueType {
     Int { width: u32, signed: bool },
     /// IEEE float, 32 or 64 bits.
     Float { width: u32 },
+    /// `bool`: an unsigned integer on the wire (one byte, or one bit in a
+    /// bitfield); decoding any nonzero value gives true, encoding true
+    /// writes 1.
+    Bool,
     /// 6-byte hardware address.
     Mac,
     /// Another packet.
@@ -22,6 +26,7 @@ impl ValueType {
         match self {
             ValueType::Int { width, .. } => storage_for(*width),
             ValueType::Float { width } => *width,
+            ValueType::Bool => 8,
             ValueType::Mac => 48,
             ValueType::Packet(_) | ValueType::Str | ValueType::Union(_) => 0,
         }

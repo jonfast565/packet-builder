@@ -9,6 +9,9 @@ use crate::ir::{Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, Str
 
 /// Statements that write one element held in `v`.
 fn write_elem(scope: &Scope<'_, Swift>, out: &mut Out, codec: &Codec, ty: &ValueType, v: &str) {
+    // A bool is written as 1 or 0.
+    let bool_value = format!("pbB2I({})", v);
+    let v = if *ty == ValueType::Bool { bool_value.as_str() } else { v };
     if let ValueType::Int { width, signed } = ty
         && ty.needs_range_check()
     {
@@ -23,6 +26,9 @@ fn write_elem(scope: &Scope<'_, Swift>, out: &mut Out, codec: &Codec, ty: &Value
             out.line(format!("pbW.writeUInt(UInt64(truncatingIfNeeded: {}), {}, {})", v, nbytes, Swift::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("pbW.writeBits(UInt64(truncatingIfNeeded: {}), {})", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pbW.writeUInt(pbF32ToF16({}), 2, {})", v, Swift::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("pbW.writeUInt(UInt64({}.bitPattern), 4, {})", v, Swift::little(endian)))
         }
@@ -283,8 +289,11 @@ impl StepEmitter for Encoder<'_> {
         out.line("var pb_c: UInt64 = 0");
         for part in parts {
             let m = self.scope.member(part.member);
-            let place = format!("p.{}", ident(&m.name));
-            if part.signed {
+            let mut place = format!("p.{}", ident(&m.name));
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                place = format!("pbB2I({})", place);
+            } else if part.signed {
                 out.line(format!("try pbW.checkI(Int64(truncatingIfNeeded: {}), {})", place, part.width));
             } else {
                 out.line(format!("try pbW.checkU(UInt64(truncatingIfNeeded: {}), {})", place, part.width));

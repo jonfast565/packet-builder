@@ -1,9 +1,11 @@
 //! A Zig struct with `decode`/`encode`/`deinit` for one packet.
 
 use super::decode::Decoder;
+use super::decode::byte_list;
 use super::encode::Encoder;
-use super::naming::{default_value, ident, member_type, owns_memory, scalar_type};
-use crate::generators::common::{Out, StepEmitter, member_category, param_var};
+use super::naming::{default_value, ident, magic_array, member_type, owns_memory, scalar_type};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
+use crate::generators::common::{Out, StepEmitter, member_category, param_var, pascal_case};
 use crate::ir::{Arm, Module, Packet, Union, ValueType};
 
 /// The Zig type an arm holds (`void` for an empty arm).
@@ -74,6 +76,17 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
     if !p.members.is_empty() {
         out.line("");
     }
+    // Magic byte sequences: the defaults of their members.
+    let magic: Vec<_> = p.members.iter().filter(|m| m.array.is_some() && m.magic_bytes().is_some()).collect();
+    for m in &magic {
+        let bytes = byte_list(m.magic_bytes().unwrap_or_default());
+        out.line(format!("const {} = {};", magic_array(m), bytes.trim_start_matches('&')));
+    }
+    if !magic.is_empty() {
+        out.line("");
+    }
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
     let allocates = p.members.iter().any(|m| owns_memory(m, zero_copy));
 
     // deinit
@@ -90,6 +103,12 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
                 out.line(format!("for (self.{}) |*pb_e| @constCast(pb_e).deinit(allocator);", id));
                 out.line(format!("allocator.free(self.{});", id));
             }
+            // The default points at a constant array.
+            (Some(_), _) if m.magic_bytes().is_some() => out.line(format!(
+                "if (@intFromPtr(self.{0}.ptr) != @intFromPtr(&{1})) allocator.free(self.{0});",
+                id,
+                magic_array(m)
+            )),
             (Some(_), _) | (None, ValueType::Str) => out.line(format!("allocator.free(self.{});", id)),
             _ => out.line(format!("self.{}.deinit(allocator);", id)),
         }
@@ -242,4 +261,90 @@ fn uses(code: &str, name: &str) -> bool {
         let after = end >= bytes.len() || !is_ident(bytes[end]);
         before && after && (i == 0 || bytes[i - 1] != b'.')
     })
+}
+
+/// The name of accessor `<field><suffix>` in camel case (`colorKind`,
+/// `setTempValue`), or None when a member or declaration already has it.
+fn accessor_name(p: &Packet, field: &str, suffix: &str) -> Option<String> {
+    let pascal = format!("{}{}", pascal_case(field), suffix);
+    let mut chars = pascal.chars();
+    let name: String = chars.next().map(|c| c.to_ascii_lowercase()).into_iter().chain(chars).collect();
+    let taken = p.members.iter().any(|m| m.name == name)
+        || ["decode", "decodeV", "decodeFrom", "encode", "encodeV", "encodeTo", "deinit", "toJson"]
+            .contains(&name.as_str())
+        || name.starts_with("tryDecode")
+        || name.starts_with("frameLen");
+    (!taken).then_some(name)
+}
+
+/// `<field>Kind()` and `set<Field>Kind()` for each member tagged with a
+/// category: the raw value stays in the field; the accessors go by the
+/// names the description gives its values.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let Some(kind) = accessor_name(p, &m.name, "Kind") else { continue };
+        let Some(set) = accessor_name(p, &format!("set_{}", m.name), "Kind") else { continue };
+        let field = ident(&m.name);
+        let names = first_names(cat);
+        out.line(format!("/// The name of the `{}` value in `{}`, or null when it has none.", cat.name, field));
+        out.open(format!("pub fn {}(self: *const {}) ?[]const u8 {{", kind, p.name));
+        out.open(format!("return switch (self.{}) {{", field));
+        for c in &names {
+            out.line(format!("{} => \"{}\",", c.literal(), c.name));
+        }
+        // Zig rejects an `else` when the cases cover every value.
+        let covers_all = match m.ty {
+            ValueType::Int { width, .. } if width < 64 => names.len() as u64 >= 1u64 << width,
+            _ => false,
+        };
+        if !covers_all {
+            out.line("else => null,");
+        }
+        out.close("};");
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/// Store the `{}` value called `name` in `{}`; false (and no change) when there is none.",
+            cat.name, field
+        ));
+        out.open(format!("pub fn {}(self: *{}, name: []const u8) bool {{", set, p.name));
+        for c in &cat.members {
+            out.open(format!("if (std.mem.eql(u8, name, \"{}\")) {{", c.name));
+            out.line(format!("self.{} = {};", field, c.literal()));
+            out.line("return true;");
+            out.close("}");
+        }
+        out.line("return false;");
+        out.close("}");
+        out.line("");
+    }
+}
+
+/// `<field>Value()` and `set<Field>Value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let Some(get) = accessor_name(p, &m.name, "Value") else { continue };
+        let Some(set) = accessor_name(p, &format!("set_{}", m.name), "Value") else { continue };
+        let field = ident(&m.name);
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line(format!("/// `{}` as a real number: raw * {}{}.", field, factor, plus));
+        out.open(format!("pub fn {}(self: *const {}) f64 {{", get, p.name));
+        out.line(format!("return @as(f64, @floatFromInt(self.{})) * {}{};", field, factor, plus));
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/// Store the raw value nearest `value` in `{}` (ties away from zero, clamped to {}..{}; NaN stores 0).",
+            field, lo, hi
+        ));
+        out.open(format!("pub fn {}(self: *{}, value: f64) void {{", set, p.name));
+        out.line(format!("const raw = @round((value - {}) / {});", offset, factor));
+        out.line(format!(
+            "self.{} = if (std.math.isNan(raw)) 0 else @intFromFloat(std.math.clamp(raw, {}.0, {}.0));",
+            field, lo, hi
+        ));
+        out.close("}");
+        out.line("");
+    }
 }

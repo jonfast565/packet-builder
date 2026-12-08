@@ -17,6 +17,9 @@ fn read_elem(scope: &Scope<'_, Rust>, codec: &Codec, ty: &ValueType) -> String {
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pb_r.read_uint({}, {})?", nbytes, Rust::little(endian)),
         Codec::Bits { width } => format!("pb_r.read_bits({})?", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("pb_f16_to_f32(pb_r.read_uint(2, {})? as u16)", Rust::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!("f32::from_bits(pb_r.read_uint(4, {})? as u32)", Rust::little(endian));
         }
@@ -26,7 +29,11 @@ fn read_elem(scope: &Scope<'_, Rust>, codec: &Codec, ty: &ValueType) -> String {
         Codec::Packet(r) => return format!("{}::decode_from(pb_r{})?", r.name, call_args(scope, r)),
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
-    if signed { format!("pb_sext({}, {}) as {}", raw, width, st) } else { format!("{} as {}", raw, st) }
+    match ty {
+        ValueType::Bool => format!("{} != 0", raw),
+        _ if signed => format!("pb_sext({}, {}) as {}", raw, width, st),
+        _ => format!("{} as {}", raw, st),
+    }
 }
 
 /// `, a, b`: the arguments for nested packet `r`.
@@ -322,7 +329,9 @@ impl StepEmitter for Decoder<'_> {
             let m = self.scope.member(part.member);
             let st = scalar_type(&m.ty);
             let bits = format!("((pb_c >> {}) & 0x{:x})", part.shift, mask(part.width));
-            let value = if part.signed {
+            let value = if m.ty == ValueType::Bool {
+                format!("{} != 0", bits)
+            } else if part.signed {
                 format!("pb_sext({}, {}) as {}", bits, part.width, st)
             } else {
                 format!("{} as {}", bits, st)

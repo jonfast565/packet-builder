@@ -3,9 +3,106 @@
 
 use super::decode::Decoder;
 use super::encode::{Encoder, encode_locals};
-use super::naming::{class, default_value, key};
+use super::naming::{class, default_value, int_literal, key};
+use crate::generators::common::accessors::{
+    category_members, first_names, float_text, int_bounds, scaled_members, tagged_categories,
+};
+use crate::generators::common::lua::index;
 use crate::generators::common::{Out, StepEmitter, member_category, param_var, string_literal};
 use crate::ir::{Arm, Module, Packet, Union, ValueType};
+
+/// `PB_KINDS`: for each category a kind accessor uses, its names by value
+/// (the first member with each value) and its values by name (aliases
+/// included). Nothing for files without such fields.
+pub fn emit_kind_tables(out: &mut Out, module: &Module) {
+    let cats = tagged_categories(module);
+    if cats.is_empty() {
+        return;
+    }
+    out.line("");
+    out.line("-- Category names for the <field>_kind accessors.");
+    out.open("local PB_KINDS = {");
+    for cat in cats {
+        let signed = cat.ty.is_signed();
+        out.open(format!("[{}] = {{", string_literal(&cat.name)));
+        let names: Vec<String> = first_names(cat)
+            .iter()
+            .map(|c| format!("[{}] = {}", int_literal(c.value, signed), string_literal(&c.name)))
+            .collect();
+        out.line(format!("names = {{ {} }},", names.join(", ")));
+        let values: Vec<String> = cat
+            .members
+            .iter()
+            .map(|c| format!("[{}] = {}", string_literal(&c.name), int_literal(c.value, signed)))
+            .collect();
+        out.line(format!("values = {{ {} }},", values.join(", ")));
+        out.close("},");
+    }
+    out.close("}");
+}
+
+/// True when no member of `p` is called `name` (a field would hide the
+/// method of that name).
+fn free(p: &Packet, name: &str) -> bool {
+    !p.members.iter().any(|m| m.name == name)
+}
+
+/// `p:<field>_kind()` (the category name of the value, or nil) and
+/// `p:set_<field>_kind(name)` (false for an unknown name) for each member
+/// tagged with a category.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let (get, set) = (format!("{}_kind", m.name), format!("set_{}_kind", m.name));
+        if !free(p, &get) || !free(p, &set) {
+            continue;
+        }
+        let field = format!("self{}", index(&m.name));
+        let kinds = format!("PB_KINDS[{}]", string_literal(&cat.name));
+        out.line(format!("-- The `{}` name of `{}`, or nil when the category has none for it.", cat.name, m.name));
+        out.open(format!("function C:{}()", get));
+        out.line(format!("return {}.names[{}]", kinds, field));
+        out.close("end");
+        out.line("");
+        out.line(format!(
+            "-- Store the value of `{}` member `name` in `{}`; false for an unknown name.",
+            cat.name, m.name
+        ));
+        out.open(format!("function C:{}(name)", set));
+        out.line(format!("local v = {}.values[name]", kinds));
+        out.line("if v == nil then return false end");
+        out.line(format!("{} = v", field));
+        out.line("return true");
+        out.close("end");
+        out.line("");
+    }
+}
+
+/// `p:<field>_value()` and `p:set_<field>_value(v)` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let (get, set) = (format!("{}_value", m.name), format!("set_{}_value", m.name));
+        if !free(p, &get) || !free(p, &set) {
+            continue;
+        }
+        let field = format!("self{}", index(&m.name));
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line(format!("-- `{}` as a real number: raw * {}{}.", m.name, factor, plus));
+        out.open(format!("function C:{}()", get));
+        out.line(format!("return {} * {}{}", field, factor, plus));
+        out.close("end");
+        out.line("");
+        out.line(format!(
+            "-- Store the raw value nearest `v` in `{}` (ties away from zero, clamped to {}..{}; NaN stores 0).",
+            m.name, lo, hi
+        ));
+        out.open(format!("function C:{}(v)", set));
+        out.line(format!("{} = pb_scaled((v - {}) / {}, {}, {})", field, offset, factor, lo, hi));
+        out.close("end");
+        out.line("");
+    }
+}
 
 /// The value an arm starts with.
 fn arm_default(arm: &Arm) -> String {
@@ -68,6 +165,8 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet) {
     out.line("return p");
     out.close("end");
     out.line("");
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
 
     // Parameters: `, pbp_a` in signatures and calls.
     let pass: String = p.params.iter().map(|x| format!(", {}", param_var(&x.name))).collect();

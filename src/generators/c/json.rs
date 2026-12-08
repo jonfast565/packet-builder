@@ -25,6 +25,7 @@ pub fn emit_json_prototypes(out: &mut Out, module: &Module) {
 
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("pb_sb_puts(b, {} ? \"true\" : \"false\");", v),
         ValueType::Int { signed: true, .. } => format!("pb_sb_i64(b, (int64_t){});", v),
         ValueType::Int { .. } => format!("pb_sb_u64(b, (uint64_t){});", v),
         ValueType::Float { .. } => format!("pb_sb_f64(b, (double){});", v),

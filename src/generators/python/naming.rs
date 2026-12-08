@@ -16,6 +16,7 @@ pub fn ident(name: &str) -> String {
 
 pub fn annotation(m: &Member) -> String {
     let scalar = match &m.ty {
+        ValueType::Bool => "bool".to_string(),
         ValueType::Int { .. } => "int".to_string(),
         ValueType::Float { .. } => "float".to_string(),
         ValueType::Mac => "bytes".to_string(),
@@ -23,9 +24,13 @@ pub fn annotation(m: &Member) -> String {
         ValueType::Str => "str".to_string(),
     };
     match &m.array {
-        Some(_) if m.ty.is_byte() => "bytes = b\"\"".into(),
+        Some(_) if m.ty.is_byte() => match m.magic_bytes() {
+            Some(b) => format!("bytes = {}", super::decode::byte_list(b)),
+            None => "bytes = b\"\"".into(),
+        },
         Some(_) => format!("List[{}] = field(default_factory=list)", scalar),
         None => match &m.ty {
+            ValueType::Bool => "bool = False".into(),
             ValueType::Int { .. } => format!("int = {}", magic_literal(m).unwrap_or_else(|| "0".into())),
             ValueType::Float { .. } => "float = 0.0".into(),
             ValueType::Mac => "bytes = bytes(6)".into(),

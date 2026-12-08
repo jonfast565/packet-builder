@@ -3,11 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use packet_builder::generators::csharp::{namespace, prop_name};
-use packet_builder::ir::Module;
+use packet_builder::generators::common::accessors;
+use packet_builder::generators::csharp::{accessor_names, namespace, prop_name};
+use packet_builder::ir::{Module, ValueType};
 use packet_builder::{GenOptions, Language};
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal_for, which};
 
 pub struct CSharpTarget;
 
@@ -81,6 +82,8 @@ impl Target for CSharpTarget {
                     check,
                     p.name
                 );
+            } else if c.defaults {
+                let _ = writeln!(s, "            try {{ p = new {}(); }}", p.name);
             } else {
                 let _ = writeln!(
                     s,
@@ -92,13 +95,37 @@ impl Target for CSharpTarget {
                 );
             }
             s.push_str("            catch (PbException e) { Console.WriteLine(\"{\\\"ok\\\":false\" + E(e, \"\") + \"}\"); goto done; }\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                if let Some((get, set)) = accessor_names(p, m, "kind") {
+                    let _ = writeln!(s, "            {{ var k = p.{}(); if (k != null) p.{}(k); }}", get, set);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                if let Some((get, set)) = accessor_names(p, m, "value") {
+                    let _ = writeln!(s, "            p.{}(p.{}());", set, get);
+                }
+            }
             for (name, v) in &c.set {
+                let m = super::resolve_path(module, p, name).last().unwrap().1;
+                let mut lit = set_literal_for(v, m);
+                if m.ty == (ValueType::Float { width: 32 }) && v.is_number() {
+                    lit.push('f');
+                }
                 let _ = writeln!(
                     s,
                     "            p.{} = {};",
                     super::accessor(module, p, name, |o, m| prop_name(&o.name, &m.name)),
-                    set_literal(v)
+                    lit
                 );
+            }
+            for (name, kind) in &c.set_kind {
+                let (_, set) = accessor_names(p, super::member(p, name), "kind").expect("category setter");
+                let _ = writeln!(s, "            p.{}({});", set, quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let (_, set) = accessor_names(p, super::member(p, name), "value").expect("scale setter");
+                let _ = writeln!(s, "            p.{}({:?});", set, v);
             }
             s.push_str("            var v = p.ToJson();\n");
             s.push_str("            byte[] b;\n");

@@ -419,6 +419,44 @@ inline void json_float(std::string& out, double value, int digits) {
     return wrap(v);
 }
 
+/// An IEEE 754 half-precision value (`float16`) as a float (exact).
+[[nodiscard]] inline float f16_to_f32(std::uint64_t bits) noexcept {
+    const auto h = static_cast<std::uint32_t>(bits & 0xffff);
+    const float sign = (h & 0x8000) != 0 ? -1.0f : 1.0f;
+    const std::uint32_t exp = (h >> 10) & 0x1f;
+    const auto frac = static_cast<float>(h & 0x3ff);
+    if (exp == 0) return sign * std::ldexp(frac, -24);
+    if (exp == 31) return frac == 0.0f ? sign * std::numeric_limits<float>::infinity() : std::numeric_limits<float>::quiet_NaN();
+    return sign * std::ldexp(1024.0f + frac, static_cast<int>(exp) - 25);
+}
+
+/// The half-precision bits of `f`, rounded to nearest, ties to even; too large
+/// becomes infinity, too small (signed) zero, and every NaN 0x7e00.
+[[nodiscard]] constexpr std::uint64_t f32_to_f16(float f) noexcept {
+    const auto x = std::bit_cast<std::uint32_t>(f);
+    const std::uint32_t sign = (x >> 16) & 0x8000;
+    const auto e = static_cast<std::int32_t>((x >> 23) & 0xff);
+    std::uint32_t m = x & 0x7fffff;
+    if (e == 0xff) return m != 0 ? 0x7e00 : (sign | 0x7c00);
+    const std::int32_t e16 = e - 112;
+    if (e16 >= 31) return sign | 0x7c00;
+    std::uint32_t half = 0, rem = 0, halfway = 0;
+    if (e16 <= 0) {
+        if (e16 < -10) return sign;
+        const auto shift = static_cast<std::uint32_t>(14 - e16);
+        m |= 0x800000;
+        half = m >> shift;
+        rem = m & ((std::uint32_t{1} << shift) - 1);
+        halfway = std::uint32_t{1} << (shift - 1);
+    } else {
+        half = (static_cast<std::uint32_t>(e16) << 10) | (m >> 13);
+        rem = m & 0x1fff;
+        halfway = 0x1000;
+    }
+    if (rem > halfway || (rem == halfway && (half & 1) == 1)) ++half;
+    return sign | half;
+}
+
 /// `v` cut to `width` bits (signed or unsigned), as a member's value.
 [[nodiscard]] constexpr std::int64_t trunc(std::int64_t v, std::uint32_t width, bool is_signed) noexcept {
     if (width >= 64) return v;
@@ -489,7 +527,7 @@ inline constexpr std::array<CrcParams, 8> kCrc{{
 
 /// Checksum `algo` of `buf[from..to]`, with `buf[hole_from..hole_to]` as
 /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
 [[nodiscard]] inline std::uint64_t checksum_of(std::uint32_t algo, Bytes buf, std::size_t from, std::size_t to,
                                                std::size_t hole_from, std::size_t hole_to) noexcept {
     to = std::min(to, buf.size());
@@ -546,6 +584,14 @@ inline constexpr std::array<CrcParams, 8> kCrc{{
             b = (b + a) % 65521;
         }
         return (b << 16) | a;
+    }
+    case 15: {
+        std::uint64_t crc = ~std::uint64_t{0};
+        for (std::size_t i = from; i < to; ++i) {
+            crc ^= byte_at(i);
+            for (int k = 0; k < 8; ++k) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xc96c5795d7870f42ULL : crc >> 1;
+        }
+        return ~crc;
     }
     default:
         for (std::size_t i = from; i < to; ++i) acc ^= byte_at(i);

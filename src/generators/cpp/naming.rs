@@ -144,6 +144,7 @@ pub fn namespace(package: &str) -> String {
 /// `std::uint16_t` and the like.
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "bool".into(),
         ValueType::Int { width, signed } => {
             format!("std::{}int{}_t", if *signed { "" } else { "u" }, storage_for(*width))
         }
@@ -243,7 +244,8 @@ impl Types {
 /// arrays of them). Class types are left alone: an initializer would make
 /// the compiler build their destructor while a type they hold is incomplete.
 pub fn zero_init(ty: &str) -> &'static str {
-    let number = ty.starts_with("std::uint") || ty.starts_with("std::int") || ty == "float" || ty == "double";
+    let number =
+        ty.starts_with("std::uint") || ty.starts_with("std::int") || ty == "float" || ty == "double" || ty == "bool";
     if number || ty.starts_with("std::array") || ty == "pb::Mac" { "{}" } else { "" }
 }
 

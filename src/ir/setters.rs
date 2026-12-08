@@ -251,6 +251,7 @@ fn hidden(v: &Packet, template: &Member, base: &str, ty: ValueType, array: Optio
     m.array = array;
     m.kind = kind;
     m.category = None;
+    m.scale = None;
     m.checks.clear();
     m.lenient = false;
     m.present = None;

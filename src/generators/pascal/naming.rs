@@ -179,6 +179,7 @@ pub fn unit_name(opts: &GenOptions) -> String {
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "Boolean".into(),
         ValueType::Int { width, signed } => {
             format!("{}Int{}", if *signed { "" } else { "U" }, storage_for(*width))
         }
@@ -194,6 +195,8 @@ pub fn scalar_type(ty: &ValueType) -> String {
 /// `T<Packet>Array` declared with the packets).
 pub fn array_type(ty: &ValueType) -> String {
     match ty {
+        // Bools are never arrays (the analysis rejects them).
+        ValueType::Bool => "array of Boolean".into(),
         ValueType::Int { width, signed: false } if storage_for(*width) == 8 => "TBytes".into(),
         ValueType::Int { width, signed } => {
             format!("TPb{}Int{}Array", if *signed { "" } else { "U" }, storage_for(*width))
@@ -221,7 +224,11 @@ pub fn owns_objects(m: &Member) -> bool {
 /// What the constructor sets a member to, if anything.
 pub fn default_value(m: &Member) -> Option<String> {
     match (&m.array, &m.ty) {
-        (Some(_), _) => None,
+        // A magic byte sequence (a new array: Pascal arrays are not copy-on-write).
+        (Some(_), _) => m.magic_bytes().map(|b| {
+            let items: Vec<String> = b.iter().map(|x| format!("${:02X}", x)).collect();
+            format!("TBytes.Create({})", items.join(", "))
+        }),
         (None, ValueType::Mac) => Some("PbZeros(6)".into()),
         (None, ValueType::Packet(n)) => Some(format!("{}.Create", type_name(n))),
         (None, ValueType::Union(n)) => Some(format!("{}.PbDefault", type_name(n))),
@@ -252,6 +259,19 @@ pub fn pas_string(text: &str) -> String {
 pub fn byte_list(bytes: &[u8]) -> String {
     let items: Vec<String> = bytes.iter().map(|b| format!("${:02X}", b)).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// The getter and setter methods of an accessor of member `m`
+/// (`ColorKind`, `SetColorKind` for `suffix` "Kind"), or None when either
+/// name is a member's (Pascal names ignore case).
+pub fn accessor_names(p: &Packet, m: &Member, suffix: &str) -> Option<(String, String)> {
+    let stem = pascal_case(&m.name);
+    let (get, set) = (format!("{}{}", stem, suffix), format!("Set{}{}", stem, suffix));
+    let taken = p
+        .members
+        .iter()
+        .any(|x| ident(&x.name).eq_ignore_ascii_case(&get) || ident(&x.name).eq_ignore_ascii_case(&set));
+    (!taken).then_some((get, set))
 }
 
 pub struct Pascal;

@@ -15,6 +15,8 @@ fn write_elem(scope: &Scope<'_, Lua>, out: &mut Out, codec: &Codec, ty: &ValueTy
         ValueType::Mac => out.line(format!("w:check_len(#{}, 6)", v)),
         _ => {}
     }
+    let v = if *ty == ValueType::Bool { format!("({} and 1 or 0)", v) } else { v.to_string() };
+    let v = v.as_str();
     match codec {
         Codec::Bytes { nbytes, endian } => {
             out.line(format!("w:write_uint({}, {}, {})", v, nbytes, Lua::little(endian)))
@@ -267,9 +269,14 @@ impl StepEmitter for Encoder<'_> {
         out.line("pb_c = 0");
         for part in parts {
             let m = self.scope.member(part.member);
-            let place = self.place(m);
-            let check = if part.signed { "check_i" } else { "check_u" };
-            out.line(format!("w:{}({}, {})", check, place, part.width));
+            let mut place = self.place(m);
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                place = format!("({} and 1 or 0)", place);
+            } else {
+                let check = if part.signed { "check_i" } else { "check_u" };
+                out.line(format!("w:{}({}, {})", check, place, part.width));
+            }
             out.line(format!("pb_c = pb_c | (({} & 0x{:x}) << {})", place, mask(part.width), part.shift));
         }
         match container {

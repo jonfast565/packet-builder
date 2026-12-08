@@ -77,6 +77,35 @@ packet Scalars le {
   calc capped uint8 = min(n, 3) * max(1, 2) ^ 2
 }
 
+// Booleans: one byte, or one bit in a bitfield; nonzero decodes as true
+// and true encodes as 1.
+packet Switches be {
+  on bool,
+  bits bitfield uint8 { ready bool, _ u6, busy bool },
+  calc both bool = on and ready,
+  calc either uint8 = when busy then 1 otherwise 0
+}
+
+// Scaled values: the raw integer stays in the field; accessors convert.
+packet Sensor be {
+  temp int16 scale 0.1 offset -40,
+  gain uint8 scale -0.5,
+  delta int8 scale 0.5,
+  bits bitfield uint8 { level u4 scale 0.25, _ u4 }
+}
+
+// Half-precision floats: 32-bit floats in memory, 2 bytes on the wire.
+packet Halves be {
+  one float16,
+  big float16,
+  tiny float16 le,
+  neg_inf float16,
+  nan float16,
+  neg_zero float16,
+  third float16,
+  calc twice float64 = one * 2
+}
+
 // A length computed from a calculated field declared after its use.
 packet CalcLength be {
   n uint8,

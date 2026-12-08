@@ -5,8 +5,9 @@
 use super::decode::Decoder;
 use super::encode::Encoder;
 use super::naming::{Types, arm_struct, ident, int_literal, is_heap_free, scalar_type, zero_init};
+use crate::generators::common::accessors::{category_members, float_text, int_bounds, scaled_members};
 use crate::generators::common::{Out, StepEmitter, magic_literal, member_category, param_var};
-use crate::ir::{Module, Packet, Union};
+use crate::ir::{Member, Module, Packet, Union};
 
 /// `struct U_Arm { T value; };` for each arm, then `using U = std::variant<...>;`.
 pub fn declare_union(out: &mut Out, u: &Union, types: &Types) {
@@ -40,13 +41,7 @@ fn param_pass(p: &Packet) -> String {
 /// `<field>_kind()` and `set_<field>_kind()` for each open member tagged with a category:
 /// the raw value stays in the field; the accessor names it when the category does.
 fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
-    for m in &p.members {
-        let Some(cat) = member_category(m).and_then(|c| module.categories.iter().find(|x| x.name == c)) else {
-            continue;
-        };
-        if cat.flags || m.array.is_some() || !matches!(m.ty, crate::ir::ValueType::Int { .. }) {
-            continue;
-        }
+    for (m, cat) in category_members(module, p) {
         let (field, kind) = (ident(&m.name), ident(&cat.name));
         let stem = field.trim_end_matches('_');
         let (getter, setter) = (format!("{}_kind", stem), format!("set_{}_kind", stem));
@@ -72,10 +67,75 @@ fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
     }
 }
 
+/// `<field>_value()` and `set_<field>_value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let field = ident(&m.name);
+        let stem = field.trim_end_matches('_');
+        let (getter, setter) = (format!("{}_value", stem), format!("set_{}_value", stem));
+        if p.members.iter().any(|x| ident(&x.name) == getter || ident(&x.name) == setter) {
+            continue;
+        }
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line(format!("/// `{}` as a real number: raw * {}{}.", field, factor, plus));
+        out.line(format!(
+            "[[nodiscard]] double {}() const noexcept {{ return static_cast<double>({}) * {}{}; }}",
+            getter, field, factor, plus
+        ));
+        out.line(format!(
+            "/// Store the raw value nearest `value` in `{}` (ties away from zero, clamped to {}..={}; NaN stores 0).",
+            field, lo, hi
+        ));
+        out.open(format!("void {}(double value) noexcept {{", setter));
+        out.line(format!("const double raw = std::round((value - {}) / {});", offset, factor));
+        out.line(format!(
+            "{} = std::isnan(raw) ? 0 : static_cast<{}>(std::clamp(raw, {}.0, {}.0));",
+            field,
+            scalar_type(&m.ty),
+            lo,
+            hi
+        ));
+        out.close("}");
+    }
+}
+
+/// The name of the array holding member `m`'s default bytes, for byte
+/// buffers that are views.
+fn magic_var(p: &Packet, m: &Member) -> String {
+    format!("pb_magic_{}_{}", p.name, m.name)
+}
+
+/// The initializer of a byte buffer member declared `== x"..."`, or None.
+fn magic_bytes_init(p: &Packet, m: &Member, ty: &str) -> Option<String> {
+    let b = m.magic_bytes().filter(|_| m.array.is_some() && m.ty.is_byte())?;
+    let items: Vec<String> = b.iter().map(|x| format!("std::byte{{0x{:02x}}}", x)).collect();
+    Some(if ty.starts_with("std::array") {
+        format!("{{{{{}}}}}", items.join(", "))
+    } else if ty.starts_with("std::span") {
+        format!("{{{}}}", magic_var(p, m))
+    } else {
+        format!("{{{}}}", items.join(", "))
+    })
+}
+
 /// The struct: members with their defaults, and the declarations of the methods.
 pub fn declare_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types) {
     let name = ident(&p.name);
     let ne = if is_heap_free(module, p, types) { " noexcept" } else { "" };
+    // Views default to bytes that live as long as the program.
+    for m in &p.members {
+        if let Some(b) = m.magic_bytes().filter(|_| types.member(p, m).starts_with("std::span")) {
+            let items: Vec<String> = b.iter().map(|x| format!("std::byte{{0x{:02x}}}", x)).collect();
+            out.line(format!(
+                "inline constexpr std::array<std::byte, {}> {}{{{{{}}}}};",
+                b.len(),
+                magic_var(p, m),
+                items.join(", ")
+            ));
+        }
+    }
     out.open(format!("struct {} {{", name));
     for m in &p.members {
         if let Some(cat) = member_category(m) {
@@ -83,9 +143,10 @@ pub fn declare_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types)
         }
         let ty = types.member(p, m);
         // Members with `== value` start with that value.
-        let init = match magic_literal(m) {
-            Some(v) => format!(" = {}", int_literal(&v, &m.ty)),
-            None => zero_init(&ty).to_string(),
+        let init = match (magic_literal(m), magic_bytes_init(p, m, &ty)) {
+            (Some(v), _) => format!(" = {}", int_literal(&v, &m.ty)),
+            (None, Some(b)) => b,
+            (None, None) => zero_init(&ty).to_string(),
         };
         out.line(format!("{} {}{};", ty, ident(&m.name), init));
     }
@@ -93,6 +154,7 @@ pub fn declare_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types)
         out.line("");
     }
     emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
     let decl = param_decl(p, false);
     out.line("/// Decode from the start of `data`. Trailing bytes are ignored.");
     out.line(format!(

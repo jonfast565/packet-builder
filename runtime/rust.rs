@@ -122,6 +122,12 @@ impl PbTrace {
     }
 }
 
+/// A float for `to_json`: `text` (its shortest spelling), or `null` when it
+/// is not finite.
+pub fn pb_json_f(v: f64, text: String) -> String {
+    if v.is_finite() { text } else { "null".into() }
+}
+
 /// `"0a0b"`: bytes as a JSON string of hex digits (for `to_json`).
 pub fn pb_json_hex(b: &[u8]) -> String {
     format!("\"{}\"", b.iter().map(|x| format!("{:02x}", x)).collect::<String>())
@@ -1020,7 +1026,7 @@ const PB_CRC: [(u32, u64, u64, bool, u64); 8] = [
 
 /// Checksum `algo` of `buf[from..to]`, with `buf[hole_from..hole_to]` as
 /// zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-/// 12: sum16, 13: sum32_fold16, 14: Adler-32.
+/// 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
 fn pb_checksum(algo: u32, buf: &[u8], from: usize, to: usize, hole_from: usize, hole_to: usize) -> u64 {
     let bytes = (from..to).map(|i| if i >= hole_from && i < hole_to { 0u64 } else { buf[i] as u64 });
     match algo {
@@ -1070,6 +1076,16 @@ fn pb_checksum(algo: u32, buf: &[u8], from: usize, to: usize, hole_from: usize, 
             }
             (b << 16) | a
         }
+        15 => {
+            let mut crc = u64::MAX;
+            for b in bytes {
+                crc ^= b;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xc96c_5795_d787_0f42 } else { crc >> 1 };
+                }
+            }
+            !crc
+        }
         12 => bytes.fold(0, |acc, b| (acc + b) & 0xffff),
         13 => {
             let mut sum = 0u64;
@@ -1080,6 +1096,48 @@ fn pb_checksum(algo: u32, buf: &[u8], from: usize, to: usize, hole_from: usize, 
         }
         _ => bytes.fold(0, |acc, b| acc ^ b),
     }
+}
+
+/// An IEEE 754 half-precision value (`float16`) as an f32 (exact).
+pub fn pb_f16_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0f32 } else { 1.0 };
+    let (exp, frac) = ((h >> 10) & 0x1f, (h & 0x3ff) as f32);
+    match exp {
+        0 => sign * frac * 2f32.powi(-24),
+        31 if frac == 0.0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        _ => sign * (1024.0 + frac) * 2f32.powi(exp as i32 - 25),
+    }
+}
+
+/// The half-precision bits of `f`, rounded to nearest, ties to even; too large
+/// becomes infinity, too small (signed) zero, and every NaN 0x7e00.
+pub fn pb_f32_to_f16(f: f32) -> u16 {
+    let x = f.to_bits();
+    let sign = ((x >> 16) & 0x8000) as u16;
+    let e = ((x >> 23) & 0xff) as i32;
+    let m = x & 0x7f_ffff;
+    if e == 0xff {
+        return if m != 0 { 0x7e00 } else { sign | 0x7c00 };
+    }
+    let e16 = e - 112;
+    if e16 >= 31 {
+        return sign | 0x7c00;
+    }
+    let (mut half, rem, halfway) = if e16 <= 0 {
+        if e16 < -10 {
+            return sign;
+        }
+        let shift = (14 - e16) as u32;
+        let m = m | 0x80_0000;
+        (m >> shift, m & ((1 << shift) - 1), 1u32 << (shift - 1))
+    } else {
+        (((e16 as u32) << 10) | (m >> 13), m & 0x1fff, 0x1000)
+    };
+    if rem > halfway || (rem == halfway && half & 1 == 1) {
+        half += 1;
+    }
+    sign | half as u16
 }
 
 /// Padding needed after `offset` bits to reach a multiple of `unit` bits.

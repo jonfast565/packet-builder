@@ -253,12 +253,14 @@ fn merge_fields(
     let strict = fields.iter().any(|f| f.rules.strict);
     let lenient = versions.iter().any(|&v| rules[v as usize].as_ref().is_some_and(|r| r.lenient));
     let category = fields.iter().find_map(|f| f.category.clone());
+    let scale = fields.iter().find_map(|f| f.scale);
 
     for &i in idxs {
         if let PacketItem::Field(f) = &mut p.items[i] {
             f.derive = merged_derive.clone();
             f.rules = FieldRules { strict, constraint: constraint.clone(), lenient };
             f.category = category.clone();
+            f.scale = scale;
         }
     }
 }

@@ -7,6 +7,7 @@
 //! (`-P`) and a length (`-N`) to memory the decoder allocates. A union is a
 //! group holding the index of its arm (`-K`) and room for every arm.
 
+use crate::generators::common::accessors::category_members;
 use crate::generators::common::{Dialect, Out};
 use crate::ir::{Arm, Member, Module, Packet, ValueType};
 
@@ -85,6 +86,7 @@ pub fn record_size(module: &Module, name: &str) -> u64 {
 /// The bytes a value of `ty` takes inline (scalars, union arms).
 pub fn value_size(module: &Module, ty: &ValueType) -> u64 {
     match ty {
+        ValueType::Bool => 1,
         ValueType::Int { .. } => 8,
         ValueType::Float { width: 32 } => 4,
         ValueType::Float { .. } => 8,
@@ -146,6 +148,7 @@ pub fn named_slot(name: &str) -> Slot {
 /// Point the LINKAGE item for a value of `ty` at `ptr` and return its slot.
 pub fn point(out: &mut Out, ty: &ValueType, ptr: &str) -> Slot {
     let (group, val, bits) = match ty {
+        ValueType::Bool => ("LK-BY", "LK-BY", "LK-BY"),
         _ if ty.is_byte() => ("LK-BY", "LK-BY", "LK-BY"),
         ValueType::Float { width: 32 } => ("LK-F4G", "LK-F4", "LK-B4"),
         ValueType::Float { .. } => ("LK-F8G", "LK-F8", "LK-B8"),
@@ -183,10 +186,20 @@ pub fn arm_field(base: &str, k: usize) -> String {
     format!("{}-A{}", base, k)
 }
 
-fn declare_value(out: &mut Out, module: &Module, level: u32, name: &str, ty: &ValueType) {
+/// Declare a value of `ty` named `name`; `conds` are the level-88
+/// condition names of a field tagged with a category.
+fn declare_value(out: &mut Out, module: &Module, level: u32, name: &str, ty: &ValueType, conds: &[String]) {
     match ty {
+        // A byte holding 0 or 1; `<name>-TRUE` is any nonzero value.
+        ValueType::Bool => {
+            out.line(format!("{:02} {} BINARY-CHAR UNSIGNED.", level, name));
+            out.line(format!("88 {}-TRUE VALUE 1 THRU 255 FALSE 0.", name));
+        }
         ValueType::Int { .. } => {
             out.line(format!("{:02} {} BINARY-DOUBLE SIGNED.", level, name));
+            for c in conds {
+                out.line(c);
+            }
             out.line(format!("{:02} {}-U REDEFINES {} BINARY-DOUBLE UNSIGNED.", level, name, name));
         }
         ValueType::Float { width: 32 } => {
@@ -208,7 +221,7 @@ fn declare_value(out: &mut Out, module: &Module, level: u32, name: &str, ty: &Va
                 match &arm.ty {
                     None => {}
                     Some(_) if arm.is_bytes() => declare_buffer(out, level + 5, &arm_field(name, k)),
-                    Some(t) => declare_value(out, module, level + 5, &arm_field(name, k), t),
+                    Some(t) => declare_value(out, module, level + 5, &arm_field(name, k), t, &[]),
                 }
             }
         }
@@ -218,6 +231,30 @@ fn declare_value(out: &mut Out, module: &Module, level: u32, name: &str, ty: &Va
 fn declare_buffer(out: &mut Out, level: u32, name: &str) {
     out.line(format!("{:02} {}-P USAGE POINTER.", level, name));
     out.line(format!("{:02} {}-N BINARY-DOUBLE SIGNED.", level, name));
+}
+
+/// The level-88 condition names of member `index` when it is tagged with a
+/// category (`accessors::category_members`): `88 F1-COLOR-IS-BLUE VALUE 3.`
+/// for every member of the category, aliases included. They take no
+/// storage, so the record keeps its size.
+pub fn category_conditions(module: &Module, p: &Packet, index: usize) -> Vec<String> {
+    let m = &p.members[index];
+    let Some((_, cat)) = category_members(module, p).find(|(x, _)| x.name == m.name) else {
+        return Vec::new();
+    };
+    let f = field_name(index, &m.name);
+    let mut names: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for c in &cat.members {
+        let w = cob_word(&format!("{}-IS-{}", f, cob_word(&c.name, 63)), 63);
+        if names.contains(&w) {
+            continue;
+        }
+        // On the signed view: unsigned values above 2 ** 63 are negative there.
+        out.push(format!("88 {} VALUE {}.", w, c.value));
+        names.push(w);
+    }
+    out
 }
 
 /// `01 <name>.` and the fields of packet `p`.
@@ -232,7 +269,7 @@ pub fn declare_record(out: &mut Out, module: &Module, p: &Packet, name: &str) {
         if m.array.is_some() {
             declare_buffer(out, 5, &f);
         } else {
-            declare_value(out, module, 5, &f, &m.ty);
+            declare_value(out, module, 5, &f, &m.ty, &category_conditions(module, p, i));
         }
     }
     out.pop();

@@ -8,9 +8,10 @@ use crate::ir::model::{Packet, ValueType};
 pub(super) fn value_type(t: &TypeNode) -> ValueType {
     match t {
         TypeNode::Str | TypeNode::CStr | TypeNode::PrefixedStr { .. } => ValueType::Str,
-        TypeNode::Float32 => ValueType::Float { width: 32 },
+        TypeNode::Float16 | TypeNode::Float32 => ValueType::Float { width: 32 },
         TypeNode::Float64 => ValueType::Float { width: 64 },
         TypeNode::MacAddress => ValueType::Mac,
+        TypeNode::Bool => ValueType::Bool,
         TypeNode::Packet(n) => ValueType::Packet(n.clone()),
         other => {
             let (width, signed) = other.integer_info().expect("integer type");
@@ -30,11 +31,13 @@ pub(super) fn type_label(t: &TypeNode) -> String {
         TypeNode::UnsignedInteger32 => "uint32".into(),
         TypeNode::Integer64 => "int64".into(),
         TypeNode::UnsignedInteger64 => "uint64".into(),
+        TypeNode::Float16 => "float16".into(),
         TypeNode::Float32 => "float32".into(),
         TypeNode::Float64 => "float64".into(),
         TypeNode::MacAddress => "macaddress".into(),
         TypeNode::DateTime => "datetime".into(),
         TypeNode::Bytes => "bytes".into(),
+        TypeNode::Bool => "bool".into(),
         TypeNode::Bits { width, signed } => format!("{}{}", if *signed { "i" } else { "u" }, width),
         TypeNode::Packet(n) => n.clone(),
         TypeNode::Char => "char".into(),

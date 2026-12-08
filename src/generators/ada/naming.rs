@@ -1,8 +1,8 @@
 //! Ada identifiers and types.
 
 use crate::generators::common::union::variant_name;
-use crate::generators::common::{Dialect, GenOptions, magic_literal, string_literal};
-use crate::ir::{Arm, Member, Packet, ValueType, storage_for};
+use crate::generators::common::{Dialect, GenOptions, const_pascal, magic_literal, string_literal};
+use crate::ir::{Arm, Member, Module, Packet, ValueType, storage_for};
 
 /// Names a field, constant or type must not take (compared in lower case,
 /// since Ada ignores case): reserved words, the packages and types the
@@ -201,6 +201,7 @@ pub fn unit_name(opts: &GenOptions) -> String {
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "Boolean".into(),
         ValueType::Int { width, signed } => {
             format!("{}_{}", if *signed { "Integer" } else { "Unsigned" }, storage_for(*width))
         }
@@ -216,6 +217,7 @@ pub fn scalar_type(ty: &ValueType) -> String {
 /// declared with the packets.
 pub fn array_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => unreachable!("bool arrays are rejected by the analysis"),
         ValueType::Int { width, signed: false } if storage_for(*width) == 8 => "Pb_Bytes".into(),
         ValueType::Int { width, signed } => {
             format!("Pb_{}{}_Vectors.Vector", if *signed { "I" } else { "U" }, storage_for(*width))
@@ -241,7 +243,10 @@ pub fn component_type(unit: &str, ty: &ValueType, array: bool) -> String {
 /// What a scalar component starts as (`:= 0`), if anything.
 pub fn default_value(m: &Member) -> Option<String> {
     match (&m.array, &m.ty) {
-        (Some(_), _) => None,
+        // A magic byte sequence: the vector is allocated when a record is
+        // default-initialized (Ada vectors cannot borrow static data).
+        (Some(_), _) => m.magic_bytes().map(|b| format!("Pb_Vec ({})", byte_list(b))),
+        (None, ValueType::Bool) => Some("False".into()),
         (None, ValueType::Mac) => Some("(others => 0)".into()),
         (None, ValueType::Int { .. }) => Some(magic_literal(m).unwrap_or_else(|| "0".into())),
         (None, ValueType::Float { .. }) => Some("0.0".into()),
@@ -286,6 +291,26 @@ pub fn calc_var(name: &str) -> String {
 fn mixed_case_or(name: &str) -> String {
     let n = mixed_case(name);
     if n.is_empty() { "F".into() } else { n }
+}
+
+/// The getter and setter Ada names for member `m` with accessor `suffix`
+/// (`kind` or `value`): `Color_Kind` / `Set_Color_Kind`. None when either
+/// would take the name of a type, constant or category package of the
+/// package (overloaded subprograms and record components never clash).
+pub fn accessor_names(module: &Module, m: &Member, suffix: &str) -> Option<(String, String)> {
+    let get = ident(&format!("{}_{}", m.name, suffix));
+    let set = ident(&format!("set_{}_{}", m.name, suffix));
+    let mut taken: Vec<String> = Vec::new();
+    for t in module.packets.iter().map(|p| &p.name).chain(module.unions.iter().map(|u| &u.name)) {
+        let t = type_name(t);
+        for s in ["", "_Access", "_Access_Array", "_Access_Array_Access", "_Array", "_Kind"] {
+            taken.push(format!("{}{}", t, s));
+        }
+    }
+    taken.extend(module.constants.iter().map(|c| ident(&const_pascal(&c.name))));
+    taken.extend(module.categories.iter().map(|c| ident(&c.name)));
+    let clash = |n: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+    (!clash(&get) && !clash(&set)).then_some((get, set))
 }
 
 pub struct Ada;

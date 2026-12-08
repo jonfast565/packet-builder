@@ -3,6 +3,7 @@
 //! allocated). Each takes the packet's record (`USING P-REC`), and the
 //! decoder and encoder its parameters.
 
+use super::accessors::{init_magic, magic_buffers, magic_record};
 use super::decode::{Decoder, owns_bytes};
 use super::encode::Encoder;
 use super::expr::{RC, call_packet};
@@ -90,9 +91,11 @@ fn init_program(out: &mut Out, module: &Module, p: &Packet) {
             _ => {}
         }
     }
+    init_magic(&mut b, module, p);
     b.line("GOBACK.");
     let (linkage, using) = packet_linkage(module, p, false);
-    program(out, &format!("{}-INIT", prog(module, &p.name)), false, "", &locals, &linkage, &using, b);
+    let storage = magic_record(module, p);
+    program(out, &format!("{}-INIT", prog(module, &p.name)), false, &storage, &locals, &linkage, &using, b);
 }
 
 /// The start of `-DEC` and `-ENC`: remember the record, take the
@@ -175,6 +178,8 @@ fn free_program(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
     let locals = Locals::default();
     locals.var("PL-SELF", "USAGE POINTER");
     let mut b = body();
+    let magic = magic_buffers(module, p);
+    let owning_magic = magic.iter().any(|(i, ..)| owns_bytes(p, *i, zero_copy));
     b.line("SET PL-SELF TO ADDRESS OF P-REC");
     for (i, m) in p.members.iter().enumerate() {
         let f = field_name(i, &m.name);
@@ -194,7 +199,13 @@ fn free_program(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
                 b.close("END-IF");
             }
             if !m.ty.is_byte() || owns_bytes(p, i, zero_copy) {
-                free(&mut b, &format!("{}-P", f));
+                match magic.iter().find(|(k, ..)| *k == i) {
+                    // A default packet points at the magic sequence.
+                    Some((_, item, _)) => {
+                        b.line(format!("IF {0}-P NOT = NULL AND {0}-P NOT = ADDRESS OF {1} FREE {0}-P END-IF", f, item))
+                    }
+                    None => free(&mut b, &format!("{}-P", f)),
+                }
             }
             continue;
         }
@@ -234,7 +245,8 @@ fn free_program(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
     b.line("MOVE LOW-VALUES TO P-REC");
     b.line("GOBACK.");
     let (linkage, using) = packet_linkage(module, p, false);
-    program(out, &format!("{}-FREE", prog(module, &p.name)), true, "", &locals, &linkage, &using, b);
+    let storage = if owning_magic { magic_record(module, p) } else { String::new() };
+    program(out, &format!("{}-FREE", prog(module, &p.name)), true, &storage, &locals, &linkage, &using, b);
 }
 
 /// Every program of packet `p`.
@@ -246,5 +258,6 @@ pub fn packet_programs(out: &mut Out, module: &Module, p: &Packet, zero_copy: bo
     encode_program(out, module, p);
     super::json::json_program(out, module, p);
     free_program(out, module, p, zero_copy);
+    super::accessors::accessor_programs(out, module, p);
     super::stream::stream_programs(out, module, p);
 }

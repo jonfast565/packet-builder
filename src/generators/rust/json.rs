@@ -9,8 +9,8 @@ use crate::ir::{Member, Packet, Union, ValueType};
 /// Expression giving the JSON of member `m` held in `place`.
 fn value(m: &Member, place: &str) -> String {
     let elem = |v: &str| match &m.ty {
-        ValueType::Int { .. } => format!("format!(\"{{}}\", {})", v),
-        ValueType::Float { .. } => format!("format!(\"{{:?}}\", {})", v),
+        ValueType::Int { .. } | ValueType::Bool => format!("format!(\"{{}}\", {})", v),
+        ValueType::Float { .. } => format!("pb_json_f({0} as f64, format!(\"{{:?}}\", {0}))", v),
         ValueType::Mac => format!("pb_json_hex(&{}[..])", v),
         ValueType::Str => format!("pb_json_str(&{})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.to_json()", v),
@@ -58,7 +58,7 @@ pub fn emit_union_json(out: &mut Out, u: &Union, generics: &str) {
             (None, _) => None,
             (Some(_), true) => Some("pb_json_hex(x)".to_string()),
             (Some(ValueType::Packet(_)), _) => Some("x.to_json()".to_string()),
-            (Some(ValueType::Float { .. }), _) => Some("format!(\"{:?}\", x)".to_string()),
+            (Some(ValueType::Float { .. }), _) => Some("pb_json_f(*x as f64, format!(\"{:?}\", x))".to_string()),
             (Some(_), _) => Some("format!(\"{}\", x)".to_string()),
         };
         match v {

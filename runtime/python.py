@@ -638,7 +638,7 @@ _PB_CRC = (
 def _pb_checksum(algo, buf, start, end, hole_start, hole_end):
     """Checksum `algo` of buf[start:end] with buf[hole_start:hole_end] as
     zeros. 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-    12: sum16, 13: sum32_fold16, 14: Adler-32."""
+    12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ."""
     data = bytearray(buf[start:end])
     for i in range(max(hole_start, start), min(hole_end, end)):
         data[i - start] = 0
@@ -679,10 +679,23 @@ def _pb_checksum(algo, buf, start, end, hole_start, hole_end):
             a = (a + x) % 65521
             b = (b + a) % 65521
         return (b << 16) | a
+    if algo == 15:
+        crc = 0xFFFFFFFFFFFFFFFF
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xC96C5795D7870F42 if crc & 1 else crc >> 1
+        return crc ^ 0xFFFFFFFFFFFFFFFF
     x = 0
     for b in data:
         x ^= b
     return x
+
+
+def _pb_json_f(v):
+    """A float for to_json (null when it is not finite)."""
+    v = float(v)
+    return repr(v) if math.isfinite(v) else "null"
 
 
 def _pb_json_hex(b):
@@ -782,6 +795,59 @@ def _pb_ftoi(v):
 
 def _pb_f32(v):
     return struct.unpack("<f", struct.pack("<f", v))[0]
+
+
+def _pb_f16_to_f32(h):
+    """An IEEE 754 half-precision value (float16) as a float (exact)."""
+    sign = -1.0 if h & 0x8000 else 1.0
+    exp, frac = (h >> 10) & 0x1F, h & 0x3FF
+    if exp == 0:
+        return sign * math.ldexp(frac, -24)
+    if exp == 31:
+        return sign * math.inf if frac == 0 else math.nan
+    return sign * math.ldexp(1024 + frac, exp - 25)
+
+
+def _pb_f32_to_f16(f):
+    """The half-precision bits of the 32-bit float `f`, rounded to nearest,
+    ties to even; too large becomes infinity, too small (signed) zero, and
+    every NaN 0x7e00."""
+    try:
+        x = struct.unpack("<I", struct.pack("<f", f))[0]
+    except OverflowError:
+        x = 0xFF800000 if f < 0 else 0x7F800000
+    sign = (x >> 16) & 0x8000
+    e = (x >> 23) & 0xFF
+    m = x & 0x7FFFFF
+    if e == 0xFF:
+        return 0x7E00 if m else sign | 0x7C00
+    e16 = e - 112
+    if e16 >= 31:
+        return sign | 0x7C00
+    if e16 <= 0:
+        if e16 < -10:
+            return sign
+        shift = 14 - e16
+        m |= 0x800000
+        half, rem, halfway = m >> shift, m & ((1 << shift) - 1), 1 << (shift - 1)
+    else:
+        half, rem, halfway = (e16 << 10) | (m >> 13), m & 0x1FFF, 0x1000
+    if rem > halfway or (rem == halfway and half & 1):
+        half += 1
+    return sign | half
+
+
+def _pb_scaled(v, lo, hi):
+    """The raw value nearest `v`: rounded half away from zero, clamped to
+    lo..hi; NaN gives 0."""
+    if v != v:
+        return 0
+    v = min(max(v, lo), hi)
+    a = abs(v)
+    r = math.floor(a)
+    if a - r >= 0.5:
+        r += 1
+    return int(r) if v >= 0 else -int(r)
 
 
 def _pb_at(seq, i):

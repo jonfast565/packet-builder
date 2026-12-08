@@ -23,6 +23,9 @@ fn read_elem(scope: &Scope<'_, Zig>, codec: &Codec, ty: &ValueType) -> String {
             format!("pbFromBits({}, try pb_r.readUint({}, {}))", st, nbytes, Zig::little(endian))
         }
         Codec::Bits { width } => format!("pbFromBits({}, try pb_r.readBits({}))", st, width),
+        Codec::Float { width: 16, endian } => {
+            format!("pbF16ToF32(@truncate(try pb_r.readUint(2, {})))", Zig::little(endian))
+        }
         Codec::Float { width: 32, endian } => {
             format!("@as(f32, @bitCast(@as(u32, @truncate(try pb_r.readUint(4, {})))))", Zig::little(endian))
         }

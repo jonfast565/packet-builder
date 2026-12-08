@@ -29,6 +29,9 @@ fn write_elem(scope: &Scope<'_, Ada>, out: &mut Out, codec: &Codec, ty: &ValueTy
             out.line(format!("Pb_Write_Uint (W, Pb_U ({}), {}, {});", v, nbytes, Ada::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("Pb_Write_Bits (W, Pb_U ({}), {});", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("Pb_Write_Uint (W, Pb_F32_To_F16 ({}), 2, {});", v, Ada::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("Pb_Write_Uint (W, Pb_F32_Bits ({}), 4, {});", v, Ada::little(endian)))
         }
@@ -296,7 +299,9 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = self.scope.field(m);
-            if part.signed {
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+            } else if part.signed {
                 out.line(format!("Pb_Check_I (W, Pb_I ({}), {});", place, part.width));
             } else {
                 out.line(format!("Pb_Check_U (W, Pb_U ({}), {});", place, part.width));

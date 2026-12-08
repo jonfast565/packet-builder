@@ -27,6 +27,10 @@ impl ExprLang for Scope<'_, Java> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `boolean` member.
+            return self.place(member);
+        }
         format!("(({}){})", num(ty), self.place(member))
     }
 
@@ -157,6 +161,7 @@ pub fn store_value(expr: String, ty: &ValueType) -> String {
             format!("(({})({}))", st, expr)
         }
         ValueType::Int { width, signed } => format!("(({})Pb.trunc({}, {}, {}))", st, expr, width, signed),
+        ValueType::Bool => expr,
         _ => format!("(({})({}))", st, expr),
     }
 }

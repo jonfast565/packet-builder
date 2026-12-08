@@ -39,7 +39,7 @@ impl<'a> Ctx<'a> {
                 }
                 Codec::Packet(PacketRef::new(n))
             }
-            TypeNode::Float32 | TypeNode::Float64 => {
+            TypeNode::Float16 | TypeNode::Float32 | TypeNode::Float64 => {
                 if !aligned {
                     misaligned(self, "floating point fields");
                 }

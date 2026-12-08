@@ -8,12 +8,34 @@ use super::types::{to_endianness, type_from_name};
 use super::{Rule, int_literal, span_of, version_range};
 use crate::ast::{
     ArmExpr, ArrayLength, AssertExpr, AtExpr, BitOrder, BitfieldExpr, BitfieldMember, CalculatedField, Constraint,
-    Endianness, ExprNode, FieldRules, OverrideExpr, PacketExpr, PacketItem, ParamExpr, Span, SwitchExpr, TextEncoding,
-    TypeExpr, TypeNode, WindowExpr,
+    Endianness, ExprNode, FieldRules, OverrideExpr, PacketExpr, PacketItem, ParamExpr, Scale, Span, SwitchExpr,
+    TextEncoding, TypeExpr, TypeNode, WindowExpr,
 };
 
 pub(super) fn parse_alignment(pair: Pair<Rule>) -> u64 {
     pair.into_inner().find(|p| p.as_rule() == Rule::numeric_constant).map(|n| int_literal(n.as_str())).unwrap_or(1)
+}
+
+/// `scale a offset b`; a factor or offset that is not a number becomes NaN,
+/// which analysis reports.
+fn scale_clause(pair: Pair<Rule>) -> Scale {
+    let span = span_of(&pair);
+    let mut nums = pair.into_inner().filter(|p| p.as_rule() == Rule::signed_number).map(|p| {
+        let t = p.as_str();
+        let (neg, digits) = match t.strip_prefix('-') {
+            Some(d) => (true, d),
+            None => (false, t),
+        };
+        let v = if digits.starts_with("0x") || digits.starts_with("0b") {
+            int_literal(digits) as f64
+        } else {
+            digits.parse::<f64>().unwrap_or(f64::NAN)
+        };
+        if neg { -v } else { v }
+    });
+    let factor = nums.next().unwrap_or(f64::NAN);
+    let offset = nums.next().unwrap_or(0.0);
+    Scale { factor, offset, span }
 }
 
 /// The category named by `: Category`, and whether it says `strict`.
@@ -140,6 +162,7 @@ impl TreeBuilder {
         let mut field_endianness: Option<Endianness> = None;
         let mut align = None;
         let mut category = None;
+        let mut scale = None;
         let mut rules = FieldRules::default();
         let mut derive = None;
         let mut placeholder = None;
@@ -179,6 +202,7 @@ impl TreeBuilder {
                 Rule::text_encoding => encoding = TextEncoding::from_name(field.as_str()),
                 Rule::endianness => field_endianness = to_endianness(field.as_str()),
                 Rule::category_tag => category = category_tag(field, &mut rules),
+                Rule::scale_clause => scale = Some(scale_clause(field)),
                 Rule::constraint => rules.constraint = constraint(field),
                 Rule::lenient_kw => rules.lenient = true,
                 Rule::derivation => {
@@ -202,6 +226,7 @@ impl TreeBuilder {
             endianness: field_endianness,
             align,
             category,
+            scale,
             derive,
             placeholder,
             window,
@@ -328,7 +353,9 @@ impl TreeBuilder {
                     let mut name = String::new();
                     let mut width = 0;
                     let mut signed = false;
+                    let mut boolean = false;
                     let mut category = None;
+                    let mut scale = None;
                     let mut rules = FieldRules::default();
                     for m in part.into_inner() {
                         match m.as_rule() {
@@ -339,13 +366,15 @@ impl TreeBuilder {
                                     signed = s;
                                 }
                             }
+                            Rule::bool_bit => (width, boolean) = (1, true),
                             Rule::category_tag => category = category_tag(m, &mut rules),
+                            Rule::scale_clause => scale = Some(scale_clause(m)),
                             Rule::constraint => rules.constraint = constraint(m),
                             Rule::lenient_kw => rules.lenient = true,
                             _ => {}
                         }
                     }
-                    members.push(BitfieldMember { name, width, signed, category, rules, span: mspan });
+                    members.push(BitfieldMember { name, width, signed, boolean, category, scale, rules, span: mspan });
                 }
                 _ => {}
             }

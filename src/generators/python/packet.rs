@@ -3,6 +3,7 @@
 use super::decode::Decoder;
 use super::encode::Encoder;
 use super::naming::{annotation, ident};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
 use crate::generators::common::{Out, StepEmitter, member_category, param_var};
 use crate::ir::{Arm, Module, Packet, Union, ValueType};
 
@@ -37,6 +38,66 @@ pub fn emit_union(out: &mut Out, u: &Union) {
     out.pop();
 }
 
+/// Whether `name` is taken by one of the packet's members.
+fn is_member(p: &Packet, name: &str) -> bool {
+    p.members.iter().any(|m| ident(&m.name) == name)
+}
+
+/// `<field>_kind()` and `set_<field>_kind()` for each member tagged with a
+/// category: the name of the category member the value has, and back.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let (getter, setter) = (format!("{}_kind", m.name), format!("set_{}_kind", m.name));
+        if is_member(p, &getter) || is_member(p, &setter) {
+            continue;
+        }
+        let field = ident(&m.name);
+        let names: Vec<String> = first_names(cat).iter().map(|c| format!("{}: \"{}\"", c.literal(), c.name)).collect();
+        out.open(format!("def {}(self) -> Optional[str]:", getter));
+        out.line(format!("\"\"\"The name of the `{}` member in `{}`, or None.\"\"\"", cat.name, field));
+        out.line(format!("return {{{}}}.get(self.{})", names.join(", "), field));
+        out.close("");
+        let values: Vec<String> = cat.members.iter().map(|c| format!("\"{}\": {}", c.name, c.literal())).collect();
+        out.open(format!("def {}(self, name: str) -> bool:", setter));
+        out.line(format!(
+            "\"\"\"Store the `{}` member called `name` in `{}`; False (and no change) for an unknown name.\"\"\"",
+            cat.name, field
+        ));
+        out.line(format!("v = {{{}}}.get(name)", values.join(", ")));
+        out.open("if v is None:");
+        out.line("return False");
+        out.pop();
+        out.line(format!("self.{} = v", field));
+        out.line("return True");
+        out.close("");
+    }
+}
+
+/// `<field>_value()` and `set_<field>_value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let (getter, setter) = (format!("{}_value", m.name), format!("set_{}_value", m.name));
+        if is_member(p, &getter) || is_member(p, &setter) {
+            continue;
+        }
+        let field = ident(&m.name);
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.open(format!("def {}(self) -> float:", getter));
+        out.line(format!("\"\"\"`{}` as a real number: raw * {}{}.\"\"\"", field, factor, plus));
+        out.line(format!("return self.{} * {}{}", field, factor, plus));
+        out.close("");
+        out.open(format!("def {}(self, value: float) -> None:", setter));
+        out.line(format!(
+            "\"\"\"Store the raw value nearest `value` in `{}` (ties away from zero, clamped to {}..{}; NaN stores 0).\"\"\"",
+            field, lo, hi
+        ));
+        out.line(format!("self.{} = _pb_scaled((value - {}) / {}, {}, {})", field, offset, factor, lo, hi));
+        out.close("");
+    }
+}
+
 pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
     out.line("@dataclass");
     out.open(format!("class {}:", p.name));
@@ -50,6 +111,8 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
         out.line(format!("{}: {}", ident(&m.name), annotation(m)));
     }
     out.line("");
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
     // Parameters: `, pbp_a` in signatures and calls.
     let pass: String = p.params.iter().map(|x| format!(", {}", param_var(&x.name))).collect();
     // Files with versions: an optional protocol version to code as.

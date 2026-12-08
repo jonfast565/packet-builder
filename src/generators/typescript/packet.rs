@@ -4,7 +4,8 @@
 use super::decode::Decoder;
 use super::encode::Encoder;
 use super::locals::emit_body;
-use super::naming::{ident, is_big, member_default, member_type, scalar_type, type_name};
+use super::naming::{accessor_names, ident, int_literal, is_big, member_default, member_type, scalar_type, type_name};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
 use crate::generators::common::{Out, StepEmitter, member_category, param_var};
 use crate::ir::{Arm, Module, Packet, Union, ValueType};
 
@@ -50,6 +51,68 @@ pub fn emit_union(out: &mut Out, u: &Union) {
     out.close("};");
 }
 
+/// `<field>Kind()` and `set<Field>Kind()` for each member tagged with a
+/// category: the name of the category member the value has, and back.
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let Some((getter, setter)) = accessor_names(p, m, "Kind") else { continue };
+        let field = ident(&m.name);
+        let names = first_names(cat);
+        let union: Vec<String> = names.iter().map(|c| format!("\"{}\"", c.name)).collect();
+        out.line(format!("/** The name of the `{}` member in `{}`, or undefined. */", cat.name, field));
+        let ret = if union.is_empty() { "undefined".to_string() } else { format!("{} | undefined", union.join(" | ")) };
+        out.open(format!("{}(): {} {{", getter, ret));
+        out.open(format!("switch (this.{}) {{", field));
+        for c in &names {
+            out.line(format!("case {}:", int_literal(&c.literal(), &m.ty)));
+            out.line(format!("  return \"{}\";", c.name));
+        }
+        out.close("}");
+        out.line("return undefined;");
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/** Store the `{}` member called `name` in `{}`; false (and no change) for an unknown name. */",
+            cat.name, field
+        ));
+        out.open(format!("{}(name: string): boolean {{", setter));
+        out.open("switch (name) {");
+        for c in &cat.members {
+            out.line(format!("case \"{}\":", c.name));
+            out.line(format!("  this.{} = {};", field, int_literal(&c.literal(), &m.ty)));
+            out.line("  return true;");
+        }
+        out.close("}");
+        out.line("return false;");
+        out.close("}");
+        out.line("");
+    }
+}
+
+/// `<field>Value()` and `set<Field>Value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let Some((getter, setter)) = accessor_names(p, m, "Value") else { continue };
+        let field = ident(&m.name);
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line(format!("/** `{}` as a real number: raw * {}{}. */", field, factor, plus));
+        out.open(format!("{}(): number {{", getter));
+        out.line(format!("return this.{} * {}{};", field, factor, plus));
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/** Store the raw value nearest `value` in `{}` (ties away from zero, clamped to {}..{}; NaN stores 0). */",
+            field, lo, hi
+        ));
+        out.open(format!("{}(value: number): void {{", setter));
+        out.line(format!("this.{} = pbScaled((value - {}) / {}, {}, {});", field, offset, factor, lo, hi));
+        out.close("}");
+        out.line("");
+    }
+}
+
 pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
     let name = type_name(&p.name);
     out.open(format!("export class {} {{", name));
@@ -62,6 +125,8 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
     if !p.members.is_empty() {
         out.line("");
     }
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
     // Parameters: `, pbp_a: number` in signatures and `, pbp_a` in calls.
     let sig: String = p.params.iter().map(|x| format!(", {}: {}", param_var(&x.name), scalar_type(&x.ty))).collect();
     let pass: String = p.params.iter().map(|x| format!(", {}", param_var(&x.name))).collect();

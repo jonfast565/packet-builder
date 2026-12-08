@@ -8,8 +8,8 @@ use crate::ir::{Member, Packet, Union, ValueType};
 /// Expression giving the JSON of one value of type `ty` held in `v`.
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
-        ValueType::Int { .. } => format!("String({})", v),
-        ValueType::Float { .. } => format!("\"\\({})\"", v),
+        ValueType::Int { .. } | ValueType::Bool => format!("String({})", v),
+        ValueType::Float { .. } => format!("pbJsonF({})", v),
         ValueType::Mac => format!("pbJsonHex({})", v),
         ValueType::Str => format!("pbJsonStr({})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.toJson()", v),

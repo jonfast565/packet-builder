@@ -245,5 +245,6 @@ pub fn packet_procedures(out: &mut Out, module: &Module, p: &Packet) {
     out.line(format!("end subroutine {}_encode_to", t));
 
     super::json::packet_json(out, p, &at_members(p));
+    super::accessors::emit(out, module, p);
     super::stream::streaming(out, module, p);
 }

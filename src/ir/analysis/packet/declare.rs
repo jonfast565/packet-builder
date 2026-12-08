@@ -33,7 +33,7 @@ impl<'a> PacketBuilder<'a> {
                 PacketItem::Switch(sw) if gated && ctx.names.contains_key(&sw.id) => continue,
                 PacketItem::Bitfield(b) if gated => {
                     for m in b.members.iter().filter(|m| m.name != "_") {
-                        let ty = ValueType::Int { width: m.width, signed: m.signed };
+                        let ty = m.value_type();
                         if let Some(&idx) = ctx.names.get(&m.name) {
                             if ctx.members[idx].ty.storage_bits() != ty.storage_bits() {
                                 ctx.diags.push(Diagnostic::new(
@@ -49,6 +49,7 @@ impl<'a> PacketBuilder<'a> {
                         } else {
                             ctx.declare(&m.name, ty, MemberKind::BitfieldPart, m.span);
                             ctx.tag(&m.name, &m.category);
+                            ctx.scale(&m.name, &m.scale, false);
                             ctx.rules(&m.name, &m.rules, false, false, m.span);
                         }
                     }
@@ -72,8 +73,16 @@ impl<'a> PacketBuilder<'a> {
                     {
                         self.version_member = Some(ctx.members.len());
                     }
+                    if f.expr == TypeNode::Bool && (f.array.is_some() || f.derive.is_some()) {
+                        let what = if f.array.is_some() { "an array" } else { "derived (`= expr`)" };
+                        ctx.diags.push(
+                            Diagnostic::new(format!("bool field `{}` cannot be {}", f.id, what), f.span)
+                                .with_note("use `uint8` here, or a `calc` field for a computed flag"),
+                        );
+                    }
                     ctx.declare(&f.id, field_value_type(f), MemberKind::Stored, f.span);
                     ctx.tag(&f.id, &f.category);
+                    ctx.scale(&f.id, &f.scale, f.array.is_some());
                     ctx.rules(&f.id, &f.rules, f.array.is_some(), f.derive.is_some(), f.span);
                     ctx.text_encoding(f);
                 }
@@ -83,13 +92,9 @@ impl<'a> PacketBuilder<'a> {
                             ctx.rules("_", &m.rules, false, false, m.span);
                             continue;
                         }
-                        ctx.declare(
-                            &m.name,
-                            ValueType::Int { width: m.width, signed: m.signed },
-                            MemberKind::BitfieldPart,
-                            m.span,
-                        );
+                        ctx.declare(&m.name, m.value_type(), MemberKind::BitfieldPart, m.span);
                         ctx.tag(&m.name, &m.category);
+                        ctx.scale(&m.name, &m.scale, false);
                         ctx.rules(&m.name, &m.rules, false, false, m.span);
                     }
                 }
@@ -165,6 +170,7 @@ impl<'a> PacketBuilder<'a> {
                 let idx = ctx.names[&c.name];
                 let target = match ctx.members[idx].ty {
                     ValueType::Float { .. } => Ty::Float,
+                    ValueType::Bool => Ty::Bool,
                     _ => Ty::Int,
                 };
                 ctx.members[idx].kind = MemberKind::Calculated(coerce(t, target));

@@ -11,7 +11,7 @@ mod naming;
 mod packet;
 mod stream;
 
-pub use naming::{ident, is_big, type_name};
+pub use naming::{accessor_names, ident, is_big, type_name};
 
 use crate::generators::Backend;
 use crate::generators::common::{ConstEmitter, GenOptions, Out};

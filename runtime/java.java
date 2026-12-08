@@ -1027,7 +1027,8 @@
         /**
          * Checksum algo of buf[from..to) with buf[holeFrom..holeTo) as zeros.
          * 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
-         * 12: sum16, 13: sum32_fold16, 14: Adler-32.
+         * 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ (its bit
+         * pattern: values above 2^63 are negative).
          */
         static long checksum(int algo, byte[] buf, long from, long to, long holeFrom, long holeTo) {
             if (algo < 8) {
@@ -1051,6 +1052,16 @@
                     }
                 }
                 return (crc ^ p[4]) & mask;
+            }
+            if (algo == 15) {
+                long crc = -1L;
+                for (long i = from; i < to; i++) {
+                    crc ^= i >= holeFrom && i < holeTo ? 0 : buf[(int) i] & 0xff;
+                    for (int k = 0; k < 8; k++) {
+                        crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xC96C5795D7870F42L : crc >>> 1;
+                    }
+                }
+                return ~crc;
             }
             long a = algo == 14 ? 1 : 0;
             long b = 0;
@@ -1161,6 +1172,79 @@
         /** A double as an integer: truncated, saturating, NaN as 0. */
         static long ftoi(double v) {
             return (long) v;
+        }
+
+        /** A float for toJson: its text, or null when it is not finite. */
+        static String jsonF(double v) {
+            return Double.isFinite(v) ? Double.toString(v) : "null";
+        }
+
+        /** An IEEE 754 half-precision value (float16) as a float (exact). */
+        static float f16ToF32(int h) {
+            float sign = (h & 0x8000) != 0 ? -1.0f : 1.0f;
+            int exp = (h >>> 10) & 0x1f;
+            float frac = h & 0x3ff;
+            if (exp == 0) {
+                return sign * frac * 0x1p-24f;
+            }
+            if (exp == 31) {
+                return frac == 0 ? sign * Float.POSITIVE_INFINITY : Float.NaN;
+            }
+            return sign * (1024.0f + frac) * Math.scalb(1.0f, exp - 25);
+        }
+
+        /**
+         * The half-precision bits of f, rounded to nearest, ties to even; too
+         * large becomes infinity, too small (signed) zero, and every NaN 0x7e00.
+         */
+        static int f32ToF16(float f) {
+            int x = Float.floatToRawIntBits(f);
+            int sign = (x >>> 16) & 0x8000;
+            int e = (x >>> 23) & 0xff;
+            int m = x & 0x7fffff;
+            if (e == 0xff) {
+                return m != 0 ? 0x7e00 : sign | 0x7c00;
+            }
+            int e16 = e - 112;
+            if (e16 >= 31) {
+                return sign | 0x7c00;
+            }
+            int half;
+            int rem;
+            int halfway;
+            if (e16 <= 0) {
+                if (e16 < -10) {
+                    return sign;
+                }
+                int shift = 14 - e16;
+                int mm = m | 0x800000;
+                half = mm >>> shift;
+                rem = mm & ((1 << shift) - 1);
+                halfway = 1 << (shift - 1);
+            } else {
+                half = (e16 << 10) | (m >>> 13);
+                rem = m & 0x1fff;
+                halfway = 0x1000;
+            }
+            if (rem > halfway || (rem == halfway && (half & 1) == 1)) {
+                half++;
+            }
+            return sign | half;
+        }
+
+        /**
+         * v rounded half away from zero and clamped to lo..hi, for scale
+         * setters; NaN gives 0.
+         */
+        static long scaled(double v, long lo, long hi) {
+            if (Double.isNaN(v)) {
+                return 0;
+            }
+            double r = v < 0 ? Math.ceil(v) : Math.floor(v);
+            if (Math.abs(v - r) >= 0.5) {
+                r += Math.signum(v);
+            }
+            return (long) Math.max((double) lo, Math.min((double) hi, r));
         }
 
         /** An unsigned 64-bit value (its bit pattern) as a double. */

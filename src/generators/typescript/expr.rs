@@ -171,7 +171,9 @@ impl ExprLang for Scope<'_, TypeScript> {
     fn checksum(&self, algo: Checksum, from: &str, to: &str, hole: Option<(&str, &str)>) -> String {
         let rw = if self.mode == Mode::Encode { "pb_w" } else { "pb_r" };
         let (hf, ht) = hole.unwrap_or(("0", "0"));
-        format!("BigInt({}.checksum({}, {}, {}, {}, {}))", rw, algo.id(), from, to, hf, ht)
+        let sum = format!("{}.checksum({}, {}, {}, {}, {})", rw, algo.id(), from, to, hf, ht);
+        // CRC-64 is a bigint above i64::MAX.
+        if algo == Checksum::Crc64 { format!("pbI({})", sum) } else { format!("BigInt({})", sum) }
     }
 
     fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {

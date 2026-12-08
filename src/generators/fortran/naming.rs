@@ -262,6 +262,7 @@ pub fn real_kind(width: u32) -> &'static str {
 /// The declared type of a single value of `ty`.
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "logical".into(),
         ValueType::Int { width, signed } => format!("integer({})", int_kind(*width, *signed)),
         ValueType::Float { width } => format!("real({})", real_kind(*width)),
         ValueType::Mac => "integer(int8)".into(),
@@ -288,6 +289,7 @@ pub fn member_decl(m: &Member, at: bool) -> String {
         return format!("{}, allocatable :: {}(:)", elem_type(&m.ty), name);
     }
     match &m.ty {
+        ValueType::Bool => format!("logical :: {} = .false.", name),
         ValueType::Str => format!("character(len=:), allocatable :: {}", name),
         ValueType::Mac => format!("integer(int8) :: {}(6) = 0_int8", name),
         ValueType::Packet(n) if at => format!("type({}), allocatable :: {}", type_name(n), name),
@@ -301,6 +303,52 @@ pub fn member_decl(m: &Member, at: bool) -> String {
             let v = m.magic().unwrap_or(0);
             format!("{} :: {} = {}.0_{}", scalar_type(&m.ty), name, v, real_kind(*width))
         }
+    }
+}
+
+/// The accessor procedures a member may get (`common::accessors`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Accessor {
+    /// `<T>_get_<field>_kind(pbv)`: the category member's name, '' when unnamed.
+    Kind,
+    /// `<T>_set_<field>_kind(pbv, name)`: false for an unknown name.
+    SetKind,
+    /// `<T>_get_<field>_value(pbv)`: the scaled value as real(real64) (`get_`
+    /// keeps it apart from the setter of a view named `<T>_set`).
+    Value,
+    /// `call <T>_set_<field>_value(pbv, v)`.
+    SetValue,
+}
+
+/// The name of accessor `which` of member `member` of packet `packet`.
+pub fn accessor_name(packet: &str, member: &str, which: Accessor) -> String {
+    let (set, what) = match which {
+        Accessor::Kind => ("get_", "kind"),
+        Accessor::SetKind => ("set_", "kind"),
+        Accessor::Value => ("get_", "value"),
+        Accessor::SetValue => ("set_", "value"),
+    };
+    fit(format!("{}_{}{}_{}", type_name(packet), set, member, what), MAX_NAME)
+}
+
+/// The subroutine that sets a packet's byte sequences with `==` to their
+/// magic values (`<T>_init`); other members keep their declared defaults.
+pub fn init_name(packet: &str) -> String {
+    fit(format!("{}_init", type_name(packet)), MAX_NAME)
+}
+
+/// True if `p` needs [`init_name`]: a member holds a magic byte sequence,
+/// which an allocatable component cannot take as its default.
+pub fn needs_init(p: &Packet) -> bool {
+    p.members.iter().any(|m| m.magic_bytes().is_some())
+}
+
+/// A real(real64) literal from `accessors::float_text` (`0.1_real64`,
+/// `(-40.0_real64)`, `1.0e-9_real64`).
+pub fn real64_text(text: &str) -> String {
+    match text.strip_suffix(')') {
+        Some(inner) => format!("{}_real64)", inner),
+        None => format!("{}_real64", text),
     }
 }
 

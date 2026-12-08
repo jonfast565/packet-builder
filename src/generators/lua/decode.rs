@@ -19,6 +19,7 @@ pub fn read_elem(scope: &Scope<'_, Lua>, codec: &Codec, ty: &ValueType) -> Strin
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} ~= 0)", raw),
         ValueType::Int { width, signed: true } => format!("pb_sext({}, {})", raw, width),
         _ => raw,
     }
@@ -32,10 +33,15 @@ pub fn read_container(container: &Codec, bits: u32) -> String {
     }
 }
 
-/// `((pb_c >> shift) & mask)`, sign-extended when `signed`.
-pub fn extract(shift: u32, width: u32, signed: bool) -> String {
+/// `((pb_c >> shift) & mask)`, sign-extended when `signed`; a boolean
+/// for `bool` members.
+pub fn extract(shift: u32, width: u32, signed: bool, ty: &ValueType) -> String {
     let bits = format!("((pb_c >> {}) & 0x{:x})", shift, mask(width));
-    if signed { format!("pb_sext({}, {})", bits, width) } else { bits }
+    match ty {
+        ValueType::Bool => format!("({} ~= 0)", bits),
+        _ if signed => format!("pb_sext({}, {})", bits, width),
+        _ => bits,
+    }
 }
 
 pub struct Decoder<'a> {
@@ -262,7 +268,7 @@ impl StepEmitter for Decoder<'_> {
         out.line(format!("pb_c = {}", read_container(container, container_width)));
         for part in parts {
             let m = self.scope.member(part.member);
-            out.line(format!("{} = {}", self.place(m), extract(part.shift, part.width, part.signed)));
+            out.line(format!("{} = {}", self.place(m), extract(part.shift, part.width, part.signed, &m.ty)));
         }
     }
 }

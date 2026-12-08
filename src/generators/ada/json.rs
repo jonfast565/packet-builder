@@ -10,6 +10,7 @@ use crate::ir::{Packet, Union, ValueType};
 
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("(if {} then \"true\" else \"false\")", v),
         ValueType::Int { signed: true, .. } => format!("Pb_Json_I (Pb_I ({}))", v),
         ValueType::Int { signed: false, .. } => format!("Pb_Json_U (Pb_U ({}))", v),
         ValueType::Float { .. } => format!("Pb_Json_F (Pb_F ({}))", v),

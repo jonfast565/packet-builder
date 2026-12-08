@@ -5,7 +5,10 @@
 use super::decode::Decoder;
 use super::encode::Encoder;
 use super::locals::{Locals, body};
-use super::naming::{arm_class, default_value, ident, member_type, owns_objects, scalar_type, type_name};
+use super::naming::{
+    accessor_names, arm_class, default_value, ident, member_type, owns_objects, pas_string, scalar_type, type_name,
+};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
 use crate::generators::common::{Out, StepEmitter, member_category, param_var};
 use crate::ir::{Module, Packet, Union, ValueType};
 
@@ -154,6 +157,32 @@ pub fn declare_packet(out: &mut Out, module: &Module, p: &Packet) {
     out.line(format!("procedure EncodeTo(pbW: TPbWriter{});", param_decl(p)));
     out.line("/// The value as JSON: numbers, bytes as hex strings, unions as {\"kind\", \"value\"}.");
     out.line("function ToJson: string;");
+    for (m, cat) in category_members(module, p) {
+        if let Some((get, set)) = accessor_names(p, m, "Kind") {
+            out.line(format!("/// The T{} name of {}, or '' when the value has none.", cat.name, ident(&m.name)));
+            out.line(format!("function {}: string;", get));
+            out.line(format!(
+                "/// Store the T{} value called pbName; False (and no change) for an unknown name.",
+                cat.name
+            ));
+            out.line(format!("function {}(const pbName: string): Boolean;", set));
+        }
+    }
+    for (m, s) in scaled_members(p) {
+        if let Some((get, set)) = accessor_names(p, m, "Value") {
+            let plus = if s.offset != 0.0 { format!(" + {}", float_text(s.offset)) } else { String::new() };
+            out.line(format!("/// {} as a real number: raw * {}{}.", ident(&m.name), float_text(s.factor), plus));
+            out.line(format!("function {}: Double;", get));
+            let (lo, hi) = int_bounds(&m.ty);
+            out.line(format!(
+                "/// Store the raw value nearest pbV in {} (ties away from zero, clamped to {}..{}; NaN stores 0).",
+                ident(&m.name),
+                lo,
+                hi
+            ));
+            out.line(format!("procedure {}(pbV: Double);", set));
+        }
+    }
     super::stream::declare_streaming(out, module, p);
     out.pop();
     out.line("end;");
@@ -291,5 +320,76 @@ pub fn implement_packet(out: &mut Out, module: &Module, p: &Packet) {
     locals.routine(out, b);
 
     super::json::implement_packet_json(out, p);
+    implement_accessors(out, module, p);
     super::stream::implement_streaming(out, module, p);
+}
+
+/// An Int64 literal.
+fn int_lit(v: i64) -> String {
+    if v == i64::MIN { "Low(Int64)".into() } else { format!("Int64({})", v) }
+}
+
+/// The kind accessors (category names) and value accessors (`scale`).
+fn implement_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    let name = type_name(&p.name);
+    for (m, cat) in category_members(module, p) {
+        let Some((get, set)) = accessor_names(p, m, "Kind") else { continue };
+        let field = format!("Self.{}", ident(&m.name));
+        out.line("");
+        out.line(format!("function {}.{}: string;", name, get));
+        out.open("begin");
+        out.line("Result := '';");
+        for (i, c) in first_names(cat).iter().enumerate() {
+            out.line(format!(
+                "{}if Int64({}) = {} then Result := {}",
+                if i == 0 { "" } else { "else " },
+                field,
+                int_lit(c.value),
+                pas_string(&c.name)
+            ));
+        }
+        out.line(";");
+        out.close("end;");
+        out.line("");
+        out.line(format!("function {}.{}(const pbName: string): Boolean;", name, set));
+        out.open("begin");
+        out.line("Result := True;");
+        for (i, c) in cat.members.iter().enumerate() {
+            out.line(format!(
+                "{}if pbName = {} then {} := {}({})",
+                if i == 0 { "" } else { "else " },
+                pas_string(&c.name),
+                field,
+                scalar_type(&m.ty),
+                int_lit(c.value)
+            ));
+        }
+        out.line(if cat.members.is_empty() { "Result := False;" } else { "else Result := False;" });
+        out.close("end;");
+    }
+    for (m, s) in scaled_members(p) {
+        let Some((get, set)) = accessor_names(p, m, "Value") else { continue };
+        let field = format!("Self.{}", ident(&m.name));
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line("");
+        out.line(format!("function {}.{}: Double;", name, get));
+        out.open("begin");
+        out.line(format!("Result := {} * {}{};", field, factor, plus));
+        out.close("end;");
+        out.line("");
+        out.line(format!("procedure {}.{}(pbV: Double);", name, set));
+        out.open("begin");
+        out.line(format!(
+            "{} := {}(PbRoundClamp((pbV - {}) / {}, {}, {}));",
+            field,
+            scalar_type(&m.ty),
+            offset,
+            factor,
+            int_lit(lo),
+            int_lit(hi)
+        ));
+        out.close("end;");
+    }
 }

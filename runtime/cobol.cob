@@ -137,6 +137,8 @@
           05 PB-LD-AT     BINARY-DOUBLE SIGNED.
           05 PB-LD-N      BINARY-DOUBLE SIGNED.
           05 PB-SLOADED   PIC X(65537).
+          05 PB-KNAME     PIC X(64).
+          05 PB-DEFS      BINARY-LONG SIGNED.
 *>@state}
 
 *> ---- errors and the trace ----------------------------------------------
@@ -651,6 +653,143 @@ PROCEDURE DIVISION.
     END-EVALUATE
     GOBACK.
 END PROGRAM PB-FTOI.
+
+*> PB-Z := the bits of the FLOAT-SHORT equal to the half-precision value
+*> (float16) with bits PB-X (exact: subnormals, the infinities; every NaN
+*> gives the quiet NaN 7FC00000).
+IDENTIFICATION DIVISION.
+PROGRAM-ID. PB-F16TO32.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+*>@STATE
+01 L-S BINARY-DOUBLE SIGNED.
+01 L-T BINARY-DOUBLE SIGNED.
+01 L-E BINARY-DOUBLE SIGNED.
+01 L-M BINARY-DOUBLE SIGNED.
+PROCEDURE DIVISION.
+    DIVIDE PB-X BY 32768 GIVING L-S REMAINDER L-T
+    DIVIDE L-T BY 1024 GIVING L-E REMAINDER L-M
+    EVALUATE TRUE
+        WHEN L-E = 31 AND L-M NOT = 0
+            MOVE 2143289344 TO PB-Z
+            GOBACK
+        WHEN L-E = 31
+            MOVE 255 TO L-E
+        WHEN L-E = 0 AND L-M = 0
+            CONTINUE
+        WHEN L-E = 0
+            *> Subnormal: m * 2 ** -24, normalised.
+            MOVE 113 TO L-E
+            PERFORM UNTIL L-M >= 1024
+                COMPUTE L-M = L-M * 2
+                SUBTRACT 1 FROM L-E
+            END-PERFORM
+            SUBTRACT 1024 FROM L-M
+        WHEN OTHER
+            ADD 112 TO L-E
+    END-EVALUATE
+    COMPUTE PB-Z = L-S * 2147483648 + L-E * 8388608 + L-M * 8192
+    GOBACK.
+END PROGRAM PB-F16TO32.
+
+*> PB-Z := the half-precision bits of the FLOAT-SHORT with bits PB-X,
+*> rounded to nearest, ties to even: too large becomes an infinity, too
+*> small a (signed) zero, and every NaN 7E00. Integer arithmetic on the
+*> bits only.
+IDENTIFICATION DIVISION.
+PROGRAM-ID. PB-F32TO16.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+*>@STATE
+01 L-S BINARY-DOUBLE SIGNED.
+01 L-T BINARY-DOUBLE SIGNED.
+01 L-E BINARY-DOUBLE SIGNED.
+01 L-M BINARY-DOUBLE SIGNED.
+01 L-H BINARY-DOUBLE SIGNED.
+01 L-R BINARY-DOUBLE SIGNED.
+01 L-HW BINARY-DOUBLE SIGNED.
+01 L-P BINARY-DOUBLE SIGNED.
+01 L-Q BINARY-DOUBLE SIGNED.
+01 L-O BINARY-DOUBLE SIGNED.
+PROCEDURE DIVISION.
+    MOVE PB-X TO L-T
+    IF L-T < 0
+        ADD 4294967296 TO L-T
+    END-IF
+    DIVIDE L-T BY 2147483648 GIVING L-S REMAINDER L-T
+    COMPUTE L-S = L-S * 32768
+    DIVIDE L-T BY 8388608 GIVING L-E REMAINDER L-M
+    IF L-E = 255
+        IF L-M NOT = 0
+            MOVE 32256 TO PB-Z
+        ELSE
+            COMPUTE PB-Z = L-S + 31744
+        END-IF
+        GOBACK
+    END-IF
+    SUBTRACT 112 FROM L-E
+    IF L-E >= 31
+        COMPUTE PB-Z = L-S + 31744
+        GOBACK
+    END-IF
+    IF L-E <= 0
+        IF L-E < -10
+            MOVE L-S TO PB-Z
+            GOBACK
+        END-IF
+        ADD 8388608 TO L-M
+        MOVE PB-POW2(15 - L-E) TO L-P
+        DIVIDE L-M BY L-P GIVING L-H REMAINDER L-R
+        DIVIDE L-P BY 2 GIVING L-HW
+    ELSE
+        DIVIDE L-M BY 8192 GIVING L-Q REMAINDER L-R
+        COMPUTE L-H = L-E * 1024 + L-Q
+        MOVE 4096 TO L-HW
+    END-IF
+    DIVIDE L-H BY 2 GIVING L-Q REMAINDER L-O
+    IF L-R > L-HW OR (L-R = L-HW AND L-O = 1)
+        ADD 1 TO L-H
+    END-IF
+    COMPUTE PB-Z = L-S + L-H
+    GOBACK.
+END PROGRAM PB-F32TO16.
+
+*> The raw value of a scaled field (`scale`): PB-Z := PB-FZ rounded half
+*> away from zero and clamped to PB-A1 .. PB-A2 (NaN gives 0).
+IDENTIFICATION DIVISION.
+PROGRAM-ID. PB-SCALE.
+DATA DIVISION.
+WORKING-STORAGE SECTION.
+*>@STATE
+01 L-U PIC S9(38) COMP-3.
+01 L-Q PIC S9(38) COMP-3.
+01 L-E PIC S9(38) COMP-3.
+01 L-M PIC S9(38) COMP-3.
+01 K-2P64 PIC S9(38) COMP-3 VALUE 18446744073709551616.
+01 K-2P52 PIC S9(38) COMP-3 VALUE 4503599627370496.
+PROCEDURE DIVISION.
+    MOVE PB-FZ-B TO L-U
+    IF L-U < 0
+        ADD K-2P64 TO L-U
+    END-IF
+    DIVIDE L-U BY K-2P52 GIVING L-Q REMAINDER L-M
+    DIVIDE L-Q BY 2048 GIVING L-U REMAINDER L-E
+    EVALUATE TRUE
+        WHEN L-E = 2047 AND L-M NOT = 0
+            MOVE 0 TO PB-Z
+        WHEN L-E = 2047 AND PB-FZ-B < 0
+            MOVE PB-A1 TO PB-Z
+        WHEN L-E = 2047
+            MOVE PB-A2 TO PB-Z
+        WHEN PB-FZ <= PB-A1
+            MOVE PB-A1 TO PB-Z
+        WHEN PB-FZ >= PB-A2
+            MOVE PB-A2 TO PB-Z
+        WHEN OTHER
+            COMPUTE PB-Z ROUNDED MODE NEAREST-AWAY-FROM-ZERO = PB-FZ
+    END-EVALUATE
+    GOBACK.
+END PROGRAM PB-SCALE.
 
 *> PB-Z := PB-X truncated to PB-A1 bits, sign-extended when PB-A2 = 1.
 IDENTIFICATION DIVISION.
@@ -1942,7 +2081,10 @@ END PROGRAM PB-RVARINT.
 *> PB-Z := the checksum PB-A1 of bytes PB-X / 8 .. PB-Y / 8 of the input
 *> (PB-A6 = 0) or of the writer's output (1), with bytes PB-A4 / 8 ..
 *> PB-A5 / 8 counted as zeros. From a source that cannot be read, the
-*> checksum of zeros (which then fails to match).
+*> checksum of zeros (which then fails to match). Algorithms: 0-7 CRCs
+*> (CRC-8, CRC-16/ARC, CCITT-FALSE, XMODEM, KERMIT, MODBUS, CRC-32,
+*> CRC-32C), 8 Internet checksum, 9 Fletcher-16, 10 sum8, 11 xor8,
+*> 12 sum16, 13 sum32_fold16, 14 Adler-32, 15 CRC-64/XZ (PB-Z-U holds it).
 IDENTIFICATION DIVISION.
 PROGRAM-ID. PB-CKSUM.
 DATA DIVISION.
@@ -1969,6 +2111,10 @@ WORKING-STORAGE SECTION.
 01 L-MASK BINARY-DOUBLE SIGNED.
 01 L-TOP BINARY-DOUBLE SIGNED.
 01 L-ZERO BINARY-LONG SIGNED.
+01 L-C64 BINARY-DOUBLE UNSIGNED.
+01 L-Q64 BINARY-DOUBLE UNSIGNED.
+01 L-P64 BINARY-DOUBLE UNSIGNED.
+01 L-ONES BINARY-DOUBLE UNSIGNED.
 PROCEDURE DIVISION.
     MOVE PB-A1 TO L-ALGO
     DIVIDE PB-X BY 8 GIVING L-FROM
@@ -2055,6 +2201,26 @@ PROCEDURE DIVISION.
         CALL "CBL_XOR" USING L-XOROUT L-CRC BY VALUE 8
         CALL "CBL_AND" USING L-MASK L-CRC BY VALUE 8
         MOVE L-CRC TO PB-Z
+        GOBACK
+    END-IF
+    IF L-ALGO = 15
+        *> CRC-64/XZ (reflected) in an unsigned BINARY-DOUBLE, where
+        *> DIVIDE by 2 is the logical shift right.
+        MOVE 14514072000185962306 TO L-P64
+        MOVE 18446744073709551615 TO L-ONES L-C64
+        PERFORM VARYING L-I FROM L-FROM BY 1 UNTIL L-I >= L-TO
+            PERFORM GET-BYTE
+            CALL "CBL_XOR" USING L-X L-C64 BY VALUE 8
+            PERFORM 8 TIMES
+                DIVIDE L-C64 BY 2 GIVING L-Q64 REMAINDER L-R
+                MOVE L-Q64 TO L-C64
+                IF L-R = 1
+                    CALL "CBL_XOR" USING L-P64 L-C64 BY VALUE 8
+                END-IF
+            END-PERFORM
+        END-PERFORM
+        CALL "CBL_XOR" USING L-ONES L-C64 BY VALUE 8
+        MOVE L-C64 TO PB-Z-U
         GOBACK
     END-IF
     MOVE 0 TO L-A L-B

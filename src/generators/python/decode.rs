@@ -21,6 +21,9 @@ fn read_elem(scope: &Scope<'_, Python>, codec: &Codec, ty: &ValueType) -> String
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pb_r.read_uint({}, {})", nbytes, Python::little(endian)),
         Codec::Bits { width } => format!("pb_r.read_bits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("_pb_f16_to_f32(pb_r.read_uint(2, {}))", Python::little(endian));
+        }
         Codec::Float { width, endian } => {
             return format!("struct.unpack(\"{}\", pb_r.read_bytes({}))[0]", float_format(*width, endian), width / 8);
         }
@@ -30,6 +33,7 @@ fn read_elem(scope: &Scope<'_, Python>, codec: &Codec, ty: &ValueType) -> String
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} != 0)", raw),
         ValueType::Int { width, signed: true } => format!("_pb_sext({}, {})", raw, width),
         _ => raw,
     }
@@ -257,7 +261,13 @@ impl StepEmitter for Decoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let bits = format!("((pb_c >> {}) & 0x{:x})", part.shift, mask(part.width));
-            let v = if part.signed { format!("_pb_sext({}, {})", bits, part.width) } else { bits };
+            let v = if m.ty == ValueType::Bool {
+                format!("({} != 0)", bits)
+            } else if part.signed {
+                format!("_pb_sext({}, {})", bits, part.width)
+            } else {
+                bits
+            };
             out.line(format!("p.{} = {}", ident(&m.name), v));
         }
     }

@@ -165,6 +165,7 @@ pub fn field_name(name: &str) -> String {
 /// pattern.
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "boolean".into(),
         ValueType::Int { width, signed: true } => match storage_for(*width) {
             8 => "byte",
             16 => "short",
@@ -223,7 +224,25 @@ pub fn int_literal(ty: &ValueType, v: i64, spelled: &str) -> String {
     if !ty.is_signed() && v < 0 { format!("0x{:x}L", v as u64) } else { format!("{}L", spelled) }
 }
 
+/// The static array holding the magic sequence of byte buffer `member`,
+/// which zero-copy defaults are views of.
+pub fn magic_static(member: &str) -> String {
+    format!("PB_MAGIC_{}", field_name(member).to_uppercase())
+}
+
 pub fn default_value(m: &Member, zero_copy: bool) -> Option<String> {
+    match (&m.array, &m.ty, m.magic_bytes()) {
+        // A magic byte sequence: the buffer starts out holding it (zero-copy:
+        // a read-only view of a static array, like decoded views).
+        (Some(_), ty, Some(_)) if ty.is_byte() && zero_copy => {
+            Some(format!("java.nio.ByteBuffer.wrap({}).asReadOnlyBuffer()", magic_static(&m.name)))
+        }
+        (Some(_), ty, Some(b)) if ty.is_byte() => Some(super::decode::byte_list(b)),
+        _ => default_plain(m, zero_copy),
+    }
+}
+
+fn default_plain(m: &Member, zero_copy: bool) -> Option<String> {
     match (&m.array, &m.ty) {
         (Some(_), ty) if ty.is_byte() => {
             Some(if zero_copy { "java.nio.ByteBuffer.allocate(0)".into() } else { "new byte[0]".into() })

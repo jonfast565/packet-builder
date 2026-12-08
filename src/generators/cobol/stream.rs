@@ -9,6 +9,7 @@
 //! only reports `incomplete` at the end of the real input, with the bits
 //! still needed.
 
+use super::accessors::{kind_accessors, value_accessors};
 use super::decode::little;
 use super::expr::{Ev, store_value};
 use super::json::disp;
@@ -30,7 +31,9 @@ fn settable(module: &Module, p: &Packet, prefix: &str, base: u64, depth: u32, ou
         let off = base + member_offset(module, p, i);
         let path = format!("{}{}", prefix, m.name);
         match &m.ty {
-            ValueType::Int { .. } | ValueType::Float { .. } | ValueType::Str => out.push((path, off, m.ty.clone())),
+            ValueType::Int { .. } | ValueType::Float { .. } | ValueType::Str | ValueType::Bool => {
+                out.push((path, off, m.ty.clone()))
+            }
             ValueType::Packet(n) if depth < 3 => {
                 let q = module.packets.iter().find(|q| &q.name == n).expect("packet exists");
                 settable(module, q, &format!("{}.", path), off, depth + 1, out);
@@ -70,7 +73,13 @@ fn run_program(out: &mut Out, module: &Module, p: &Packet) {
 
     b.line("CALL \"PB-RINIT\"");
     set_version(&mut b, p);
+    // `+`: the default value instead of the decoded one.
+    b.open("IF PB-DEFS NOT = 0");
+    b.line(format!("CALL {} USING P-REC", call(module, &p.name, "INIT")));
+    b.close("ELSE");
+    b.push();
     b.line(format!("IF PB-RC = 0 CALL {} USING P-REC{} END-IF", dec, args));
+    b.close("END-IF");
     b.open("IF PB-RC NOT = 0");
     disp(&mut b, "{\"ok\":false");
     b.line("MOVE 0 TO PB-A1");
@@ -78,6 +87,18 @@ fn run_program(out: &mut Out, module: &Module, p: &Packet) {
     b.line("DISPLAY \"}\"");
     b.close("ELSE");
     b.push();
+    // Getters feed setters: re-encoding must still give the input.
+    let kinds = kind_accessors(module, p);
+    let values = value_accessors(module, p);
+    for (a, _) in &kinds {
+        b.line(format!("CALL \"{}\" USING P-REC", a.get));
+        b.line(format!("IF PB-A1 = 1 CALL \"{}\" USING P-REC END-IF", a.set));
+    }
+    for (a, _) in &values {
+        b.line(format!("CALL \"{}\" USING P-REC", a.get));
+        b.line("MOVE PB-FZ TO PB-FX");
+        b.line(format!("CALL \"{}\" USING P-REC", a.set));
+    }
     let mut sets = Vec::new();
     settable(module, p, "", 0, 0, &mut sets);
     if !sets.is_empty() {
@@ -90,10 +111,52 @@ fn run_program(out: &mut Out, module: &Module, p: &Packet) {
                 b.line(format!("SET PL-PTR UP BY {}", off));
             }
             let slot = point(&mut b, ty, "PL-PTR");
+            // A top-level field's accessors: `#name` sets its kind, `~bits` its value.
+            let kind = kinds.iter().find(|(a, _)| p.members[a.index].name == *path);
+            let value = values.iter().find(|(a, _)| p.members[a.index].name == *path);
             match ty {
                 ValueType::Int { width, signed } => {
                     let st = ValueType::Int { width: storage_for(*width), signed: *signed };
+                    let accessor = kind.is_some() || value.is_some();
+                    if accessor {
+                        b.open("EVALUATE PB-ST-KIND(PL-K)");
+                    }
+                    if let Some((a, _)) = kind {
+                        b.open("WHEN 2");
+                        b.line("MOVE SPACES TO PB-KNAME");
+                        b.line("IF PB-ST-SLEN(PL-K) > 0");
+                        b.line("    MOVE PB-ST-STR(PL-K)(1:PB-ST-SLEN(PL-K)) TO PB-KNAME");
+                        b.line("END-IF");
+                        b.line(format!("CALL \"{}\" USING P-REC", a.set));
+                        b.pop();
+                    }
+                    if let Some((a, _)) = value {
+                        b.open("WHEN 3");
+                        b.line("MOVE PB-ST-INT(PL-K) TO PB-FX-B");
+                        b.line(format!("CALL \"{}\" USING P-REC", a.set));
+                        b.pop();
+                    }
+                    if accessor {
+                        b.open("WHEN OTHER");
+                    }
                     store_value(&mut b, "PB-ST-INT(PL-K)", &st, &slot.val);
+                    if accessor {
+                        b.pop();
+                        b.close("END-EVALUATE");
+                    }
+                }
+                ValueType::Bool => {
+                    b.line(format!("IF PB-ST-INT(PL-K) NOT = 0 MOVE 1 TO {0} ELSE MOVE 0 TO {0} END-IF", slot.val));
+                }
+                ValueType::Float { .. } => {
+                    // `~bits`: a FLOAT-LONG's bits; else an integer.
+                    b.open("IF PB-ST-KIND(PL-K) = 3");
+                    b.line("MOVE PB-ST-INT(PL-K) TO PB-FX-B");
+                    b.line(format!("MOVE PB-FX TO {}", slot.val));
+                    b.close("ELSE");
+                    b.push();
+                    b.line(format!("MOVE PB-ST-INT(PL-K) TO {}", slot.val));
+                    b.close("END-IF");
                 }
                 ValueType::Str => {
                     b.line("IF LK-STR-P NOT = NULL FREE LK-STR-P END-IF");

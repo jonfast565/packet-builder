@@ -11,11 +11,21 @@
 //!
 //! The main program reads a LINE SEQUENTIAL `.dat` file (the path on the
 //! command line, `PACKETS.DAT` by default) of lines
-//! `<Packet> <hex bytes or -> [@version] [path=integer | path=#hex]...`
-//! (blank lines and lines starting with `*` are skipped) and for each prints
-//! the decoded value and the re-encoded bytes, then what try-decoding and
-//! the frame length say, as two JSON lines.
+//! `<Packet> <hex bytes or -> [@version] [+] [path=integer | path=#hex |
+//! path=~bits]...` (blank lines and lines starting with `*` are skipped)
+//! and for each prints the decoded value (with `+`, the default value) and
+//! the re-encoded bytes, then what try-decoding and the frame length say,
+//! as two JSON lines. `#hex` sets a string or, on a field tagged with a
+//! category, calls its kind setter; `~bits` (a FLOAT-LONG's bits) sets a
+//! float or calls a scaled field's value setter.
+//!
+//! Accessors (`accessors.rs`): a field tagged `: Category` gets level-88
+//! condition names (`F1-COLOR-IS-BLUE`) and the programs
+//! `P<k>-<NAME>-<FIELD>-KIND` / `-SET-<FIELD>-KIND` (the name in PB-KNAME,
+//! PB-A1 = 1 when named / known); a field with `scale` gets
+//! `P<k>-<NAME>-<FIELD>-VALUE` (PB-FZ) / `-SET-<FIELD>-VALUE` (from PB-FX).
 
+mod accessors;
 mod decode;
 mod encode;
 mod expr;

@@ -41,6 +41,9 @@ fn read_elem(codec: &Codec, ty: &ValueType) -> String {
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pbR.ReadUint({}, {})", nbytes, Go::little(endian)),
         Codec::Bits { width } => format!("pbR.ReadBits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("pbF16ToF32(uint16(pbR.ReadUint(2, {})))", Go::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!("math.Float32frombits(uint32(pbR.ReadUint(4, {})))", Go::little(endian));
         }
@@ -51,6 +54,7 @@ fn read_elem(codec: &Codec, ty: &ValueType) -> String {
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("{} != 0", raw),
         ValueType::Int { width, signed: true } => format!("{}(pbSext({}, {}))", st, raw, width),
         _ => format!("{}({})", st, raw),
     }
@@ -309,7 +313,9 @@ impl Decoder<'_> {
             let m = self.scope.member(part.member);
             let st = scalar_type(&m.ty);
             let bits = format!("((pbC >> {}) & 0x{:x})", part.shift, mask(part.width));
-            let v = if part.signed {
+            let v = if m.ty == ValueType::Bool {
+                format!("{} != 0", bits)
+            } else if part.signed {
                 format!("{}(pbSext({}, {}))", st, bits, part.width)
             } else {
                 format!("{}({})", st, bits)

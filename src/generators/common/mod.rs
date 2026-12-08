@@ -1,6 +1,7 @@
 //! Pieces shared by every backend.
 //!
 //! - [`options`] — [`GenOptions`].
+//! - [`accessors`] — which members get category and scale accessors.
 //! - [`boxes`] — which by-value components are stored out of line.
 //! - [`consts`] — the [`ConstEmitter`] template for named constants.
 //! - [`out`] — the indented output buffer.
@@ -11,6 +12,7 @@
 //! - [`union`] — arm tests and names for tagged unions.
 //! - [`lua`] — expressions, literals and the runtime core of both Lua generators.
 
+pub mod accessors;
 pub mod boxes;
 pub mod buffers;
 pub mod consts;

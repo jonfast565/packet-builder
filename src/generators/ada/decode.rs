@@ -46,7 +46,9 @@ pub fn narrow(ty: &ValueType, raw: String, width: u32) -> String {
 /// Part of the container in `var`: `width` bits from bit `shift`.
 pub fn bits_value(ty: &ValueType, var: &str, shift: u32, width: u32, signed: bool) -> String {
     let bits = format!("(Shift_Right ({}, {}) and 16#{:X}#)", var, shift, mask(width));
-    if signed {
+    if *ty == ValueType::Bool {
+        format!("({} /= 0)", bits)
+    } else if signed {
         match storage_for(ty_width(ty)) {
             64 => format!("Pb_Sext ({}, {})", bits, width),
             s => format!("Pb_To_I{} (Pb_Sext ({}, {}))", s, bits, width),
@@ -75,6 +77,9 @@ fn read_raw(codec: &Codec) -> Option<String> {
 
 pub fn read_elem(scope: &Scope<'_, Ada>, codec: &Codec, ty: &ValueType) -> String {
     match codec {
+        Codec::Float { width: 16, endian } => {
+            format!("Pb_F16_To_F32 (Pb_Read_Uint (R, 2, {}))", Ada::little(endian))
+        }
         Codec::Float { width: 32, endian } => {
             format!("Pb_Bits_To_F32 (Pb_Read_Uint (R, 4, {}))", Ada::little(endian))
         }
@@ -82,6 +87,7 @@ pub fn read_elem(scope: &Scope<'_, Ada>, codec: &Codec, ty: &ValueType) -> Strin
         Codec::Mac => "Pb_Read_Mac (R)".into(),
         Codec::Packet(r) => format!("{}'(Decode_From (R{}))", type_name(&r.name), call_args(scope, r)),
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
+        _ if *ty == ValueType::Bool => format!("({} /= 0)", read_raw(codec).unwrap_or_default()),
         _ => {
             let raw = read_raw(codec).unwrap_or_default();
             narrow(ty, raw, ty_width(ty))

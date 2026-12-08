@@ -5,9 +5,10 @@ use std::process::Command;
 
 use packet_builder::Language;
 use packet_builder::generators::c::{ident, len_ident};
+use packet_builder::generators::common::accessors;
 use packet_builder::ir::Module;
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal, set_literal_for, which};
 
 pub struct CTarget;
 
@@ -61,9 +62,24 @@ impl Target for CTarget {
             if let Some((v, min, latest)) = c.versions(module) {
                 let _ = writeln!(s, "        pb_set_version(&r.tr, {}, {}, {});", v, min, latest);
             }
-            let _ = writeln!(s, "        rc = {}_decode_from(&p, &r{});", p.name, c.more_args());
+            if c.defaults {
+                let _ = writeln!(s, "        {}_init(&p); rc = PB_OK; (void)r;", p.name);
+            } else {
+                let _ = writeln!(s, "        rc = {}_decode_from(&p, &r{});", p.name, c.more_args());
+            }
             s.push_str("        if (rc != PB_OK) { printf(\"{\\\"ok\\\":false,\"); err(\"\", rc, pb_reader_describe(&r, desc, sizeof desc), pb_reader_path(&r, path, sizeof path)); printf(\"}\\n\"); }\n");
             s.push_str("        else {\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                let _ = writeln!(
+                    s,
+                    "            {{ const char *k = {0}_get_{1}_kind(&p); if (k && !{0}_set_{1}_kind(&p, k)) abort(); }}",
+                    p.name, m.name
+                );
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let _ = writeln!(s, "            {0}_set_{1}_value(&p, {0}_get_{1}_value(&p));", p.name, m.name);
+            }
             for (name, v) in &c.set {
                 let path = super::accessor(module, p, name, |_, m| ident(&m.name));
                 if v.is_string() {
@@ -80,8 +96,15 @@ impl Target for CTarget {
                         path
                     );
                 } else {
-                    let _ = writeln!(s, "            p.{} = {};", path, set_literal(v));
+                    let m = super::resolve_path(module, p, name).last().unwrap().1;
+                    let _ = writeln!(s, "            p.{} = {};", path, set_literal_for(v, m));
                 }
+            }
+            for (name, kind) in &c.set_kind {
+                let _ = writeln!(s, "            if (!{}_set_{}_kind(&p, {})) abort();", p.name, name, quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let _ = writeln!(s, "            {}_set_{}_value(&p, {:?});", p.name, name, v);
             }
             s.push_str("            printf(\"{\\\"ok\\\":true,\\\"value\\\":\");\n");
             let _ = writeln!(s, "            {{ char *j = {}_to_json(&p); printf(\"%s\", j); free(j); }}", p.name);

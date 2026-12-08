@@ -42,13 +42,13 @@ pub fn read_into(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: &S
             out.line(format!("MOVE {} TO PB-A2", little(endian)));
             out.line(format!("MOVE {} TO PB-A3", sext));
             call_rt(out, "PB-RUINT");
-            out.line(format!("MOVE PB-Z TO {}", slot.val));
+            store_read(out, ty, &slot.val);
         }
         Codec::Bits { width } => {
             out.line(format!("MOVE {} TO PB-A1", width));
             out.line(format!("MOVE {} TO PB-A3", sext));
             call_rt(out, "PB-RBITS");
-            out.line(format!("MOVE PB-Z TO {}", slot.val));
+            store_read(out, ty, &slot.val);
         }
         Codec::Varint(k) => {
             out.line(format!("MOVE {} TO PB-A1", k.id()));
@@ -69,6 +69,11 @@ pub fn read_into(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: &S
             out.line(format!("MOVE {} TO PB-A2", little(endian)));
             out.line("MOVE 0 TO PB-A3");
             call_rt(out, "PB-RUINT");
+            if *width == 16 {
+                // float16: a FLOAT-SHORT in memory.
+                out.line("MOVE PB-Z TO PB-X");
+                out.line("CALL \"PB-F16TO32\"");
+            }
             out.line(format!("MOVE PB-Z TO {}", slot.bits));
         }
         Codec::Mac => {
@@ -82,6 +87,16 @@ pub fn read_into(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: &S
             call_packet(out, ev.module, &r.name, "DEC", &slot.val, &args);
         }
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
+    }
+}
+
+/// Store the integer just read (PB-Z) into `dest`, a value of `ty`: a
+/// `bool` is true (1) for any nonzero value.
+fn store_read(out: &mut Out, ty: &ValueType, dest: &str) {
+    if *ty == ValueType::Bool {
+        out.line(format!("IF PB-Z NOT = 0 MOVE 1 TO {0} ELSE MOVE 0 TO {0} END-IF", dest));
+    } else {
+        out.line(format!("MOVE PB-Z TO {}", dest));
     }
 }
 
@@ -168,7 +183,7 @@ impl<'a> Decoder<'a> {
                 let slot = point(out, ty, "PL-EP");
                 out.line(format!("MOVE {} TO PL-LASTF", slot.val));
             }
-            ValueType::Int { .. } => {
+            ValueType::Int { .. } | ValueType::Bool => {
                 self.locals().var("PL-LASTI", INT);
                 let slot = point(out, ty, "PL-EP");
                 out.line(format!("MOVE {} TO PL-LASTI", slot.val));
@@ -461,7 +476,7 @@ impl StepEmitter for Decoder<'_> {
             out.line(format!("MOVE {} TO PB-A2", part.width));
             out.line(format!("MOVE {} TO PB-A3", u32::from(part.signed)));
             out.line("CALL \"PB-EXTRACT\"");
-            out.line(format!("MOVE PB-Z TO {}", field_name(part.member, &m.name)));
+            store_read(out, &m.ty, &field_name(part.member, &m.name));
         }
     }
 }

@@ -227,7 +227,12 @@ impl Decoder<'_, '_, '_> {
             }
             Step::Bitfield { name, container, container_width, parts } => {
                 self.r.at(intern(name));
-                self.bitfield(values, container, *container_width, parts)
+                self.bitfield(values, container, *container_width, parts)?;
+                // `flag bool` members: any nonzero bit is true.
+                for part in parts.iter().filter(|part| p.members[part.member].ty == ValueType::Bool) {
+                    values[part.member] = Value::Bool(values[part.member] != Value::Int(0));
+                }
+                Ok(())
             }
             Step::Switch { member, selector, arms } => {
                 let m = &p.members[*member];
@@ -270,6 +275,10 @@ impl Decoder<'_, '_, '_> {
         let raw = match codec {
             Codec::Bytes { nbytes, endian } => self.r.read_uint(*nbytes, *endian == crate::ast::Endianness::Le)?,
             Codec::Bits { width } => self.r.read_bits(*width)?,
+            Codec::Float { width: 16, endian } => {
+                let raw = self.r.read_uint(2, *endian == crate::ast::Endianness::Le)?;
+                return Ok(Value::Float(super::rt::pb_f16_to_f32(raw as u16) as f64));
+            }
             Codec::Float { width: 32, endian } => {
                 let raw = self.r.read_uint(4, *endian == crate::ast::Endianness::Le)?;
                 return Ok(Value::Float(f32::from_bits(raw as u32) as f64));
@@ -390,6 +399,7 @@ impl Decoder<'_, '_, '_> {
 fn int_value(raw: u64, ty: &ValueType) -> Value {
     match ty {
         ValueType::Int { width, signed: true } => Value::Int(sext(raw, *width) as i128),
+        ValueType::Bool => Value::Bool(raw != 0),
         _ => Value::Int(raw as i128),
     }
 }

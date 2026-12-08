@@ -4,10 +4,11 @@ use std::path::Path;
 use std::process::Command;
 
 use packet_builder::Language;
+use packet_builder::generators::common::{accessors, pascal_case};
 use packet_builder::generators::go::field_name;
 use packet_builder::ir::Module;
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal_for, which};
 
 pub struct GoTarget;
 
@@ -34,6 +35,10 @@ impl Target for GoTarget {
             s.push_str("\tfunc() {\n");
             let _ = writeln!(s, "\t\tdata, _ := hex.DecodeString({})", quote(&c.hex));
             match c.version {
+                _ if c.defaults => {
+                    let _ = writeln!(s, "\t\tp, err := New{}(), error(nil)", p.name);
+                    s.push_str("\t\t_ = data\n");
+                }
                 _ if c.source => {
                     let _ = writeln!(
                         s,
@@ -59,13 +64,32 @@ impl Target for GoTarget {
                 }
             }
             s.push_str("\t\tif err != nil {\n\t\t\tfmt.Printf(\"{\\\"ok\\\":false,%s}\\n\", pbE(err, \"\"))\n\t\t\treturn\n\t\t}\n");
+            // Getters feed setters: re-encoding must still give the input.
+            let free = |name: &str| !p.members.iter().any(|m| field_name(&m.name) == name);
+            for (m, _) in accessors::category_members(module, p) {
+                let stem = pascal_case(&m.name);
+                if free(&format!("{}Kind", stem)) && free(&format!("Set{}Kind", stem)) {
+                    let _ = writeln!(s, "\t\tif k, ok := p.{0}Kind(); ok {{\n\t\t\tp.Set{0}Kind(k)\n\t\t}}", stem);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let stem = pascal_case(&m.name);
+                let _ = writeln!(s, "\t\tp.Set{0}Value(p.{0}Value())", stem);
+            }
             for (name, v) in &c.set {
+                let m = super::resolve_path(module, p, name).last().unwrap().1;
                 let _ = writeln!(
                     s,
                     "\t\tp.{} = {}",
                     super::accessor(module, p, name, |_, m| field_name(&m.name)),
-                    set_literal(v)
+                    set_literal_for(v, m)
                 );
+            }
+            for (name, kind) in &c.set_kind {
+                let _ = writeln!(s, "\t\tp.Set{}Kind({})", pascal_case(name), quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let _ = writeln!(s, "\t\tp.Set{}Value({:?})", pascal_case(name), v);
             }
             s.push_str("\t\tv := p.ToJSON()\n");
             match c.version {

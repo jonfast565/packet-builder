@@ -1,6 +1,7 @@
 //! C backend: a single-header library (C99). Define `<PACKAGE>_IMPLEMENTATION`
 //! in exactly one translation unit before including the header.
 
+mod accessors;
 mod decode;
 mod encode;
 mod expr;
@@ -66,6 +67,7 @@ impl Backend for CGenerator {
             packet::emit_declarations(&mut out, p, opts.zero_copy);
             stream::declare_streaming(&mut out, module, p);
             json::declare_json(&mut out, p);
+            accessors::declare(&mut out, module, p);
         }
         out.line("");
         out.line("#ifdef __cplusplus");
@@ -90,6 +92,7 @@ impl Backend for CGenerator {
             packet::emit_implementation(&mut out, p, opts.zero_copy);
             stream::emit_streaming(&mut out, module, p);
             json::emit_packet_json(&mut out, p);
+            accessors::define(&mut out, module, p);
         }
         out.line("");
         out.line(format!("#endif /* {}_IMPLEMENTED */", guard));

@@ -10,6 +10,14 @@ use crate::ir::{Packet, Union, ValueType};
 /// Append `v`, a value of `ty`; `alloc`: an allocatable packet.
 fn elem(out: &mut Out, locals: &Locals, ty: &ValueType, v: &str, alloc: bool) {
     match ty {
+        ValueType::Bool => {
+            out.open(format!("if ({}) then", v));
+            add(out, "true");
+            out.close("else");
+            out.push();
+            add(out, "false");
+            out.close("end if");
+        }
         ValueType::Int { width: 64, signed: false } => out.line(format!("call pb_json_u(pb_j, {})", v)),
         ValueType::Int { .. } => out.line(format!("call pb_json_i(pb_j, int({}, int64))", v)),
         ValueType::Float { .. } => out.line(format!("call pb_json_f(pb_j, real({}, real64))", v)),

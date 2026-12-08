@@ -16,6 +16,12 @@ fn with_category(kind: String, member: Option<&Member>) -> String {
     if let Some(c) = &m.category {
         out = format!("{} : {}", out, c);
     }
+    if let Some(s) = &m.scale {
+        out.push_str(&format!(" scale {}", s.factor));
+        if s.offset != 0.0 {
+            out.push_str(&format!(" offset {}", s.offset));
+        }
+    }
     for check in &m.checks {
         match &check.kind {
             CheckKind::InCategory(_) => out.push_str(" strict"),
@@ -198,7 +204,10 @@ impl Module {
                         (ValueType::Int { width, signed }, _) => {
                             format!("{}{}{}", if *signed { "i" } else { "u" }, width, suffix)
                         }
+                        (ValueType::Float { .. }, Codec::Float { width, .. }) => format!("float{}{}", width, suffix),
                         (ValueType::Float { width }, _) => format!("float{}{}", width, suffix),
+                        (ValueType::Bool, Codec::Bits { width: 1 }) => "bool (1 bit)".into(),
+                        (ValueType::Bool, _) => "bool".into(),
                         (ValueType::Mac, _) => format!("macaddress{}", suffix),
                         (ValueType::Packet(n), Codec::Packet(r)) if !r.args.is_empty() => {
                             format!("{}(...){}", n, suffix)

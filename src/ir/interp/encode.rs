@@ -176,7 +176,12 @@ impl Encoder<'_> {
                 let sum = |a, f, t, hf, ht| wr.checksum(a, f, t, hf, ht);
                 eval(e, &Env { marks: Some(&marks), checksum: Some(&sum), ..self.env(&values) }).int()
             };
-            values[mi] = Value::Int(v as i128);
+            // A uint64 field holds the i64 result's bits (a 64-bit checksum
+            // is negative as an i64); narrower fields are range-checked.
+            values[mi] = match &m.ty {
+                ValueType::Int { width: 64, signed } => Value::Int(super::eval::wrap(v, 64, *signed)),
+                _ => Value::Int(v as i128),
+            };
             for c in m.enforced_checks() {
                 check(&c.cond, &c.message, &self.env(&values), |msg| w.error(PbErrorKind::Constraint, msg))?;
             }
@@ -334,7 +339,9 @@ impl Encoder<'_> {
                     Value::Int(i) => *i as f64,
                     _ => 0.0,
                 };
-                if *width == 32 {
+                if *width == 16 {
+                    w.write_uint(super::rt::pb_f32_to_f16(f as f32) as u64, 2, little(endian));
+                } else if *width == 32 {
                     w.write_uint((f as f32).to_bits() as u64, 4, little(endian));
                 } else {
                     w.write_uint(f.to_bits(), 8, little(endian));
@@ -471,6 +478,7 @@ fn int_bits(ty: &ValueType, v: &Value, w: &PbWriter) -> Result<u64, PbError> {
     let v = match v {
         Value::Int(i) => *i,
         Value::Float(f) => *f as i128,
+        Value::Bool(b) => *b as i128,
         _ => 0,
     };
     let ValueType::Int { width, signed } = ty else { return Ok(v as u64) };

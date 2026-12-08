@@ -1823,6 +1823,74 @@
     r = transfer(v, r)
   end function pb_f64_bits
 
+  !> An IEEE 754 half-precision value (float16) from its bits (exact).
+  elemental function pb_f16_to_f32(h) result(r)
+    integer(int64), intent(in) :: h
+    real(real32) :: r
+    integer(int64) :: e, frac
+    real(real32) :: sign
+    sign = 1.0_real32
+    if (btest(h, 15)) sign = -1.0_real32
+    e = iand(shiftr(h, 10), 31_int64)
+    frac = iand(h, 1023_int64)
+    if (e == 0) then
+      r = sign * real(frac, real32) * 2.0_real32 ** (-24)
+    else if (e == 31 .and. frac == 0) then
+      if (sign > 0) then
+        r = ieee_value(r, ieee_positive_inf)
+      else
+        r = ieee_value(r, ieee_negative_inf)
+      end if
+    else if (e == 31) then
+      r = ieee_value(r, ieee_quiet_nan)
+    else
+      r = sign * real(1024_int64 + frac, real32) * 2.0_real32 ** int(e - 25)
+    end if
+  end function pb_f16_to_f32
+
+  !> The half-precision bits of F, rounded to nearest, ties to even (on the
+  !> bits of F, no float arithmetic); too large becomes infinity, too small
+  !> (signed) zero, and every NaN 0x7e00.
+  elemental function pb_f32_to_f16(f) result(r)
+    real(real32), intent(in) :: f
+    integer(int64) :: r
+    integer(int64) :: x, sign, e, m, e16, half, rem, halfway, shift
+    x = pb_f32_bits(f)
+    sign = iand(shiftr(x, 16), 32768_int64)
+    e = iand(shiftr(x, 23), 255_int64)
+    m = iand(x, 8388607_int64)
+    if (e == 255) then
+      if (m /= 0) then
+        r = 32256_int64
+      else
+        r = ior(sign, 31744_int64)
+      end if
+      return
+    end if
+    e16 = e - 112
+    if (e16 >= 31) then
+      r = ior(sign, 31744_int64)
+      return
+    end if
+    if (e16 <= 0) then
+      if (e16 < -10) then
+        r = sign
+        return
+      end if
+      shift = 14 - e16
+      m = ior(m, 8388608_int64)
+      half = shiftr(m, int(shift))
+      rem = iand(m, shiftl(1_int64, int(shift)) - 1)
+      halfway = shiftl(1_int64, int(shift - 1))
+    else
+      half = ior(shiftl(e16, 10), shiftr(m, 13))
+      rem = iand(m, 8191_int64)
+      halfway = 4096_int64
+    end if
+    if (rem > halfway .or. (rem == halfway .and. iand(half, 1_int64) == 1)) half = half + 1
+    r = ior(sign, half)
+  end function pb_f32_to_f16
+
   ! -- arrays
 
   pure function pb_elem_u8(a, i) result(v)
@@ -2094,7 +2162,9 @@
   ! -- checksums
 
   !> Checksum ALGO of BUF(FROM:TO-1) with BUF(HOLE_FROM:HOLE_TO-1) as zeros
-  !> (0-based; algorithm numbers as in the other runtimes).
+  !> (0-based; algorithm numbers as in the other runtimes: 0..7 CRCs, 8 Internet
+  !> checksum, 9 Fletcher-16, 10 sum8, 11 xor8, 12 sum16, 13 sum32_fold16,
+  !> 14 Adler-32, 15 CRC-64/XZ, whose result is the bit pattern of the uint64).
   pure function pb_checksum(algo, buf, from, to, hole_from, hole_to) result(v)
     integer, intent(in) :: algo
     integer(int8), allocatable, intent(in) :: buf(:)
@@ -2111,6 +2181,24 @@
     v = 0
     if (.not. allocated(buf)) return
     lb = lbound(buf, 1, kind=int64)
+    if (algo == 15) then
+      ! Reflected, polynomial 0xc96c5795d7870f42, in two's complement.
+      crc = not(0_int64)
+      do i = from, to - 1
+        x = 0
+        if (i < hole_from .or. i >= hole_to) x = pb_u8(buf(lb + i))
+        crc = ieor(crc, x)
+        do k = 1, 8
+          if (iand(crc, 1_int64) /= 0) then
+            crc = ieor(shiftr(crc, 1), -3932672073523589310_int64)
+          else
+            crc = shiftr(crc, 1)
+          end if
+        end do
+      end do
+      v = not(crc)
+      return
+    end if
     if (algo < 8) then
       width = widths(algo)
       mask = maskr(width, int64)

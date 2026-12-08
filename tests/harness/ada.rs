@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use packet_builder::generators::ada::{ident, type_name, unit_name};
+use packet_builder::generators::ada::{accessor_names, ident, type_name, unit_name};
+use packet_builder::generators::common::accessors;
 use packet_builder::ir::{Module, ValueType};
 use packet_builder::{GenOptions, Language};
 use serde_json::Value;
@@ -29,14 +30,25 @@ fn ada_text(s: &str) -> String {
 /// strings for text.
 fn set_literal(v: &Value, ty: &ValueType) -> String {
     match v {
-        Value::Number(n) if matches!(ty, ValueType::Float { .. }) => {
-            let s = n.to_string();
-            if s.contains('.') || s.contains('e') { s } else { format!("{}.0", s) }
-        }
+        Value::Number(n) if matches!(ty, ValueType::Float { .. }) => real(n.as_f64().expect("number")),
         Value::Number(n) => n.to_string(),
         Value::String(s) => format!("Ada.Strings.Unbounded.To_Unbounded_String ({})", ada_text(s)),
-        other => panic!("set values must be numbers or strings, got {}", other),
+        Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+        other => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
+}
+
+/// An Ada real literal (a digit on both sides of the point, `E` exponent),
+/// in parentheses when negative.
+fn real(f: f64) -> String {
+    let s = format!("{:?}", f);
+    let s = match s.split_once('e') {
+        Some((m, e)) if !m.contains('.') => format!("{}.0E{}", m, e),
+        Some((m, e)) => format!("{}E{}", m, e),
+        None if s.contains('.') => s,
+        None => format!("{}.0", s),
+    };
+    if f.is_sign_negative() { format!("({})", s) } else { s }
 }
 
 /// `gnatmake`, or `$GNATMAKE` when set.
@@ -67,6 +79,7 @@ impl Target for AdaTarget {
         let _ = writeln!(s, "with {0}; use {0};\n", unit);
         s.push_str("procedure Harness is\n");
         s.push_str("   use type Ada.Strings.Unbounded.Unbounded_String;\n");
+        s.push_str("   use type Interfaces.IEEE_Float_32;\n   use type Interfaces.IEEE_Float_64;\n");
         s.push_str("   subtype Hx_Int is Interfaces.Integer_64;\n\n");
         s.push_str(
             "   function Hx_Bytes (S : String) return Pb_Byte_Array is\n      R : Pb_Byte_Array (0 .. S'Length / 2 - 1);\n   begin\n      for I in R'Range loop\n         R (I) := Interfaces.Unsigned_8'Value (\"16#\" & S (S'First + 2 * I .. S'First + 2 * I + 1) & \"#\");\n      end loop;\n      return R;\n   end Hx_Bytes;\n\n",
@@ -114,12 +127,27 @@ impl Target for AdaTarget {
                     to,
                     super::SOURCE_PAGE
                 );
+            } else if c.defaults {
+                s.push_str("      begin\n         null;\n");
             } else {
                 let _ = writeln!(s, "      begin\n         Hx_P := Decode (Hx_D{});", ver);
             }
             s.push_str("      exception\n         when Pb_Error =>\n            Hx_Ok := False;\n");
             s.push_str("            Ada.Text_IO.Put_Line (\"{\"\"ok\"\":false\" & Hx_E (\"\") & \"}\");\n      end;\n");
             s.push_str("      if Hx_Ok then\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                let Some((get, set)) = accessor_names(module, m, "kind") else { continue };
+                let _ = writeln!(
+                    s,
+                    "         declare\n            Hx_K : constant String := {0} (Hx_P);\n         begin\n            if Hx_K /= \"\" and then not {1} (Hx_P, Hx_K) then\n               raise Program_Error with \"{1} refused {0}\";\n            end if;\n         end;",
+                    get, set
+                );
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let Some((get, set)) = accessor_names(module, m, "value") else { continue };
+                let _ = writeln!(s, "         {} (Hx_P, {} (Hx_P));", set, get);
+            }
             for (name, v) in &c.set {
                 let path = super::resolve_path(module, p, name);
                 let ty = &path.last().expect("a set path has a member").1.ty;
@@ -129,6 +157,21 @@ impl Target for AdaTarget {
                     super::accessor(module, p, name, |_, m| ident(&m.name)),
                     set_literal(v, ty)
                 );
+            }
+            for (name, kind) in &c.set_kind {
+                let m = super::member(p, name);
+                let (_, set) = accessor_names(module, m, "kind").expect("a kind setter");
+                let _ = writeln!(
+                    s,
+                    "         if not {0} (Hx_P, {1}) then\n            raise Program_Error with \"{0} refused \" & {1};\n         end if;",
+                    set,
+                    ada_text(kind)
+                );
+            }
+            for (name, v) in &c.set_value {
+                let m = super::member(p, name);
+                let (_, set) = accessor_names(module, m, "value").expect("a value setter");
+                let _ = writeln!(s, "         {} (Hx_P, {});", set, real(*v));
             }
             s.push_str("         declare\n            Hx_V : constant String := To_Json (Hx_P);\n         begin\n");
             let _ = writeln!(

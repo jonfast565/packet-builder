@@ -807,3 +807,34 @@ fn magic_bytes_need_a_byte_buffer_of_their_length() {
     assert_error("packet P { a bytes[2] == x\"012\" }", "even number of hex digits");
     assert_error("packet P { a uint8, calc b uint8 = a + x\"01\" }", "only allowed in `==` checks");
 }
+
+#[test]
+fn bool_fields_are_single_values() {
+    assert_error("packet P { a bool[2] }", "bool field `a` cannot be an array");
+    assert_error("packet P { a uint8, b bool = a > 1 }", "bool field `b` cannot be derived");
+    assert_error("packet P { a bool == 1 }", "is not a single integer");
+    assert_error("const C uint8 { x = 1 }\npacket P { a bool : C }", "is not an integer");
+    assert_error("packet P(b bool) { a uint8 }", "must have an integer type");
+    // In expressions a bool is a condition.
+    compile("packet P { a bool, bits bitfield uint8 { b bool, _ u7 }, calc c bool = a and not b }").unwrap();
+}
+
+#[test]
+fn scale_needs_a_small_integer_and_a_number() {
+    compile("packet P { t int16 scale 0.1 offset -40, f bitfield uint8 { l u4 scale 0.25, _ u4 } }").unwrap();
+    assert_error("packet P { t float32 scale 2 }", "cannot have a `scale`");
+    assert_error("packet P { t uint8[2] scale 2 }", "cannot have a `scale`");
+    assert_error("packet P { t uint64 scale 2 }", "wider than 32 bits");
+    assert_error("packet P { t uint8 scale 0 }", "must be a nonzero number");
+    // `scale` and `offset` stay usable as field names.
+    compile("packet P { scale uint8, offset uint8 scale 2 offset 1 }").unwrap();
+}
+
+#[test]
+fn layout_shows_new_types() {
+    let m = compile("packet P be { h float16, b bool, t int16 scale 0.5 offset -1, c uint64 = crc64(h..t) }").unwrap();
+    let text = format!("{:?}", m.layout(&m.packets[0]));
+    assert!(text.contains("float16"), "{}", text);
+    assert!(text.contains("bool"), "{}", text);
+    assert!(text.contains("scale 0.5 offset -1"), "{}", text);
+}

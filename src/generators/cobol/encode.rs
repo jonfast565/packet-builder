@@ -16,6 +16,11 @@ fn range_check(out: &mut Out, v: &str, width: u32, signed: bool) {
     call_rt(out, if signed { "PB-CI" } else { "PB-CU" });
 }
 
+/// `dest` := 1 when the bool `place` is true, else 0.
+fn bool_to(out: &mut Out, place: &str, dest: &str) {
+    out.line(format!("IF {0} NOT = 0 MOVE 1 TO {1} ELSE MOVE 0 TO {1} END-IF", place, dest));
+}
+
 /// Write `slot`, a value of `ty`, with `codec`.
 pub fn write_value(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: &Slot) {
     if let ValueType::Int { width, signed } = ty
@@ -24,6 +29,17 @@ pub fn write_value(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: 
         range_check(out, &slot.val, *width, *signed);
     }
     match codec {
+        Codec::Bytes { nbytes, endian } if *ty == ValueType::Bool => {
+            bool_to(out, &slot.val, "PB-X");
+            out.line(format!("MOVE {} TO PB-A1", nbytes));
+            out.line(format!("MOVE {} TO PB-A2", little(endian)));
+            call_rt(out, "PB-WUINT");
+        }
+        Codec::Bits { width } if *ty == ValueType::Bool => {
+            bool_to(out, &slot.val, "PB-X");
+            out.line(format!("MOVE {} TO PB-A1", width));
+            call_rt(out, "PB-WBITS");
+        }
         Codec::Bytes { nbytes, endian } => {
             out.line(format!("MOVE {} TO PB-X", slot.val));
             out.line(format!("MOVE {} TO PB-A1", nbytes));
@@ -37,6 +53,11 @@ pub fn write_value(ev: &Ev, out: &mut Out, codec: &Codec, ty: &ValueType, slot: 
         }
         Codec::Float { width, endian } => {
             out.line(format!("MOVE {} TO PB-X", slot.bits));
+            if *width == 16 {
+                // float16: from the FLOAT-SHORT in memory.
+                out.line("CALL \"PB-F32TO16\"");
+                out.line("MOVE PB-Z TO PB-X");
+            }
             out.line(format!("MOVE {} TO PB-A1", width / 8));
             out.line(format!("MOVE {} TO PB-A2", little(endian)));
             call_rt(out, "PB-WUINT");
@@ -370,10 +391,17 @@ impl StepEmitter for Encoder<'_> {
         let bf = self.locals().var("PL-BF", INT);
         out.line(format!("MOVE 0 TO {}", bf));
         for part in parts {
-            let place = self.field(self.ev.scope.member(part.member));
-            range_check(out, &place, part.width, part.signed);
-            out.line(format!("MOVE {} TO PB-X", bf));
-            out.line(format!("MOVE {} TO PB-Y", place));
+            let m = self.ev.scope.member(part.member);
+            let place = self.field(m);
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                out.line(format!("MOVE {} TO PB-X", bf));
+                bool_to(out, &place, "PB-Y");
+            } else {
+                range_check(out, &place, part.width, part.signed);
+                out.line(format!("MOVE {} TO PB-X", bf));
+                out.line(format!("MOVE {} TO PB-Y", place));
+            }
             out.line(format!("MOVE {} TO PB-A1", part.shift));
             out.line(format!("MOVE {} TO PB-A2", part.width));
             out.line("CALL \"PB-INSERT\"");

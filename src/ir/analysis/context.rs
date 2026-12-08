@@ -77,11 +77,43 @@ impl<'a> Ctx<'a> {
             array: None,
             kind,
             category: None,
+            scale: None,
             checks: Vec::new(),
             lenient: false,
             encoding: Default::default(),
             present: None,
         });
+    }
+
+    /// Record a member's `scale a offset b`: integers only, with a finite,
+    /// nonzero factor and a finite offset.
+    pub fn scale(&mut self, name: &str, scale: &Option<crate::ast::Scale>, is_array: bool) {
+        let Some(s) = scale else { return };
+        let Some(&idx) = self.names.get(name) else { return };
+        if is_array || !matches!(self.members[idx].ty, ValueType::Int { .. }) {
+            self.diags.push(Diagnostic::new(
+                format!("`{}` is not a single integer, so it cannot have a `scale`", name),
+                s.span,
+            ));
+            return;
+        }
+        if let ValueType::Int { width, .. } = self.members[idx].ty
+            && width > 32
+        {
+            self.diags.push(
+                Diagnostic::new(format!("`{}` is wider than 32 bits, so it cannot have a `scale`", name), s.span)
+                    .with_note("scaled values are converted through a 64-bit float, which holds every 32-bit integer"),
+            );
+            return;
+        }
+        if !s.factor.is_finite() || s.factor == 0.0 || !s.offset.is_finite() {
+            self.diags.push(Diagnostic::new(
+                format!("the scale of `{}` must be a nonzero number, and its offset a number", name),
+                s.span,
+            ));
+            return;
+        }
+        self.members[idx].scale = Some(crate::ir::model::Scale { factor: s.factor, offset: s.offset });
     }
 
     /// A re-declaration of `name` for other versions: the member's type

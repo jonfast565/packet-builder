@@ -71,6 +71,7 @@ pub fn len_ident(p: &Packet, member: &Member) -> String {
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "bool".into(),
         ValueType::Int { width, signed } => {
             format!("{}int{}_t", if *signed { "" } else { "u" }, storage_for(*width))
         }

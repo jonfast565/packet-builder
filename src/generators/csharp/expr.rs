@@ -16,6 +16,10 @@ impl ExprLang for Scope<'_, CSharp> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return self.place(member);
+        }
         let t = if ty == Ty::Float { "double" } else { "long" };
         format!("(({}){})", t, self.place(member))
     }
@@ -152,6 +156,7 @@ pub fn store_value(expr: String, ty: &ValueType) -> String {
                 format!("unchecked(({})Pb.Trunc({}, {}, {}))", st, expr, width, signed)
             }
         }
+        ValueType::Bool => expr,
         _ => format!("unchecked(({})({}))", scalar_type(ty), expr),
     }
 }

@@ -2,8 +2,11 @@
 
 use super::decode::Decoder;
 use super::encode::Encoder;
-use super::naming::{arm_class, bytes_type, default_value, member_type, prop_name, scalar_type};
-use crate::generators::common::{Out, StepEmitter, member_category, param_var};
+use super::naming::{
+    accessor_names, arm_class, bytes_type, default_value, magic_static, member_type, prop_name, scalar_type,
+};
+use crate::generators::common::accessors::{category_members, first_names, float_text, int_bounds, scaled_members};
+use crate::generators::common::{Out, StepEmitter, member_category, param_var, string_literal};
 use crate::ir::{Module, Packet, Union, ValueType};
 
 /// A union as an abstract class with one sealed subclass per arm; arms with
@@ -48,6 +51,84 @@ pub fn emit_union(out: &mut Out, u: &Union, ns: &str, zero_copy: bool) {
     out.close("}");
 }
 
+/// `XKind()` and `SetXKind(string)` for each member tagged with a category:
+/// the name of its value (null when unnamed), and storing the value of a name
+/// (false, and nothing stored, for an unknown name).
+fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
+    for (m, cat) in category_members(module, p) {
+        let Some((get, set)) = accessor_names(p, m, "kind") else { continue };
+        let prop = prop_name(&p.name, &m.name);
+        out.line("");
+        out.line(format!(
+            "/// <summary>The <see cref=\"{}\"/> name of <see cref=\"{}\"/>, or null if it has none.</summary>",
+            cat.name, prop
+        ));
+        out.line(format!("public string {}()", get));
+        out.open("{");
+        out.line(format!("switch (unchecked((long)this.{}))", prop));
+        out.open("{");
+        for c in first_names(cat) {
+            out.line(format!("case {}L: return {};", c.value, string_literal(&c.name)));
+        }
+        out.line("default: return null;");
+        out.close("}");
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/// <summary>Store the <see cref=\"{}\"/> value named <paramref name=\"name\"/> in <see cref=\"{}\"/>; false if there is none.</summary>",
+            cat.name, prop
+        ));
+        out.line(format!("public bool {}(string name)", set));
+        out.open("{");
+        out.line("switch (name)");
+        out.open("{");
+        for c in &cat.members {
+            out.line(format!(
+                "case {}: this.{} = unchecked(({}){}L); return true;",
+                string_literal(&c.name),
+                prop,
+                scalar_type(&m.ty),
+                c.value
+            ));
+        }
+        out.line("default: return false;");
+        out.close("}");
+        out.close("}");
+    }
+}
+
+/// `XValue()` and `SetXValue(double)` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let Some((get, set)) = accessor_names(p, m, "value") else { continue };
+        let prop = prop_name(&p.name, &m.name);
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line("");
+        out.line(format!(
+            "/// <summary><see cref=\"{}\"/> as a real number: raw * {}{}.</summary>",
+            prop, factor, plus
+        ));
+        out.line(format!("public double {}() => (double)this.{} * {}{};", get, prop, factor, plus));
+        out.line("");
+        out.line(format!(
+            "/// <summary>Store the raw value nearest <paramref name=\"value\"/> in <see cref=\"{}\"/> (ties away from zero, clamped to {}..{}; NaN stores 0).</summary>",
+            prop, lo, hi
+        ));
+        out.line(format!(
+            "public void {}(double value) => this.{} = unchecked(({})Pb.Scaled((value - {}) / {}, {}L, {}L));",
+            set,
+            prop,
+            scalar_type(&m.ty),
+            offset,
+            factor,
+            lo,
+            hi
+        ));
+    }
+}
+
 pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) {
     let name = &p.name;
     out.line(format!("public sealed class {}", name));
@@ -57,12 +138,22 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
             out.line(format!("/// <summary>Values from <see cref=\"{}\"/>.</summary>", cat));
         }
         let ty = if m.array.is_some() && m.ty.is_byte() { bytes_type(zero_copy).into() } else { member_type(m) };
-        let decl = format!("public {} {} {{ get; set; }}", ty, prop_name(name, &m.name));
-        match default_value(m) {
+        let prop = prop_name(name, &m.name);
+        if let (Some(b), true) = (m.magic_bytes(), zero_copy && m.array.is_some() && m.ty.is_byte()) {
+            out.line(format!(
+                "private static readonly byte[] {} = {};",
+                magic_static(&prop),
+                super::decode::byte_list(b)
+            ));
+        }
+        let decl = format!("public {} {} {{ get; set; }}", ty, prop);
+        match default_value(m, &prop, zero_copy) {
             Some(d) => out.line(format!("{} = {};", decl, d)),
             None => out.line(decl),
         }
     }
+    emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
     out.line("");
     out.line("/// <summary>Decode from the start of <paramref name=\"data\"/>. Trailing bytes are ignored.</summary>");
     // Parameters: `, byte pbp_a` in signatures, `, pbp_a` in calls.

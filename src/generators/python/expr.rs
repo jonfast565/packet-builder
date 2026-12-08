@@ -134,7 +134,9 @@ impl ExprLang for Scope<'_, Python> {
     fn checksum(&self, algo: Checksum, from: &str, to: &str, hole: Option<(&str, &str)>) -> String {
         let rw = if self.mode == Mode::Encode { "pb_w" } else { "pb_r" };
         let (hf, ht) = hole.unwrap_or(("0", "0"));
-        format!("{}.checksum({}, {}, {}, {}, {})", rw, algo.id(), from, to, hf, ht)
+        let sum = format!("{}.checksum({}, {}, {}, {}, {})", rw, algo.id(), from, to, hf, ht);
+        // A 64-bit checksum is an i64 like every integer expression.
+        if algo == Checksum::Crc64 { format!("_pb_wrap({})", sum) } else { sum }
     }
 
     fn last(&self, field: Option<(&str, &str)>, _ty: Ty) -> String {

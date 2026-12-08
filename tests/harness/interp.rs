@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use packet_builder::Language;
+use packet_builder::generators::common::accessors;
 use packet_builder::ir::interp::{self, Value};
 use packet_builder::ir::{Module, ValueType};
 
@@ -43,7 +44,10 @@ fn error_json(e: &interp::Error, pre: &str) -> String {
 fn run_case(module: &Module, c: &Case) -> String {
     let data: Vec<u8> =
         (0..c.hex.len()).step_by(2).map(|i| u8::from_str_radix(&c.hex[i..i + 2], 16).unwrap()).collect();
-    let decoded = if c.source {
+    let decoded = if c.defaults {
+        // Missing members keep their defaults (magic values included).
+        Ok(Value::from_json(module, &c.packet, "{}").unwrap_or_else(|e| panic!("{}: defaults: {}", c.name, e)))
+    } else if c.source {
         let src = interp::Source::new(data.len(), super::SOURCE_PAGE, |at, buf| {
             let at = at as usize;
             if let Some((from, to)) = c.unread
@@ -71,6 +75,22 @@ fn run_case(module: &Module, c: &Case) -> String {
     }
     for (path, v) in &c.set {
         set(module, &c.packet, &mut value, path, v);
+    }
+    // What `set_<field>_kind` and `set_<field>_value` store.
+    let p = packet(module, &c.packet);
+    for (name, kind) in &c.set_kind {
+        let m = super::member(p, name);
+        let cat = module.categories.iter().find(|x| Some(&x.name) == m.category.as_ref()).expect("tagged member");
+        let k = cat.members.iter().find(|x| &x.name == kind).expect("category member");
+        set(module, &c.packet, &mut value, name, &serde_json::json!(k.value));
+    }
+    for (name, real) in &c.set_value {
+        let m = super::member(p, name);
+        let s = m.scale.expect("scaled member");
+        let (lo, hi) = accessors::int_bounds(&m.ty);
+        let raw = ((real - s.offset) / s.factor).round();
+        let raw = if raw.is_nan() { 0 } else { raw.clamp(lo as f64, hi as f64) as i64 };
+        set(module, &c.packet, &mut value, name, &serde_json::json!(raw));
     }
     let dumped = value.to_json();
     match interp::encode_args(module, &c.packet, &value, c.version, &c.args) {
@@ -122,6 +142,7 @@ fn set(module: &Module, packet_name: &str, value: &mut Value, path: &str, v: &se
     let m = segments.last().unwrap().1;
     *cur = match (&m.ty, v) {
         (_, serde_json::Value::String(s)) => Value::Str(s.clone()),
+        (_, serde_json::Value::Bool(b)) => Value::Bool(*b),
         (ValueType::Float { .. }, n) => Value::Float(n.as_f64().unwrap()),
         (_, n) => Value::Int(n.as_i64().map(|x| x as i128).or(n.as_u64().map(|x| x as i128)).unwrap()),
     };

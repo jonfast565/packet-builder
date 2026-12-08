@@ -11,6 +11,8 @@ pub struct Member {
     pub kind: MemberKind,
     /// `: Category`: the named constants this member's values come from.
     pub category: Option<String>,
+    /// `scale a offset b`: the raw integer stands for raw * a + b.
+    pub scale: Option<Scale>,
     /// Declared checks on the value (`== v`, `in a..b`, `: Category strict`).
     pub checks: Vec<Check>,
     /// `lenient`: generated codecs do not enforce `checks`.
@@ -20,6 +22,15 @@ pub struct Member {
     /// The test for the versions the member is on the wire in, when that is
     /// not every version (it keeps its default value in the others).
     pub present: Option<TExpr>,
+}
+
+/// `scale a offset b` on an integer member: generated code keeps the raw
+/// integer and adds accessors for `raw * factor + offset` (setters round
+/// half away from zero and clamp to the member's range).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scale {
+    pub factor: f64,
+    pub offset: f64,
 }
 
 /// A declared check on a member's value. Decoding fails with a `constraint`

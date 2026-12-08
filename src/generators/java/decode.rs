@@ -39,7 +39,9 @@ pub fn read_raw(codec: &Codec, bits: u32) -> String {
 /// `width` bits of the container `pbC` from bit `shift`, as `ty`.
 pub fn part_value(ty: &ValueType, shift: u32, width: u32, signed: bool) -> String {
     let bits = format!("((pbC >>> {}) & 0x{:x}L)", shift, mask(width));
-    if signed {
+    if *ty == ValueType::Bool {
+        format!("({} != 0L)", bits)
+    } else if signed {
         format!("(({})Pb.sext({}, {}))", scalar_type(ty), bits, width)
     } else {
         format!("(({}){})", scalar_type(ty), bits)
@@ -51,6 +53,9 @@ pub fn read_elem(scope: &Scope<'_, Java>, codec: &Codec, ty: &ValueType) -> Stri
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pbR.readUint({}, {})", nbytes, Java::little(endian)),
         Codec::Bits { width } => format!("pbR.readBits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("Pb.f16ToF32((int)pbR.readUint(2, {}))", Java::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!("Float.intBitsToFloat((int)pbR.readUint(4, {}))", Java::little(endian));
         }
@@ -63,6 +68,7 @@ pub fn read_elem(scope: &Scope<'_, Java>, codec: &Codec, ty: &ValueType) -> Stri
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} != 0L)", raw),
         ValueType::Int { width, signed: true } => format!("(({})Pb.sext({}, {}))", st, raw, width),
         // A varint may hold more bits than an unsigned member: they are cut.
         ValueType::Int { width, signed: false } if *width < 64 && matches!(codec, Codec::Varint(_)) => {

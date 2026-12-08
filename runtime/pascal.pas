@@ -294,6 +294,8 @@ function PbJsonStr(const S: string): string;
 function PbJsonI(V: Int64): string;
 function PbJsonU(V: UInt64): string;
 function PbJsonF(V: Double): string;
+/// 'true' or 'false'.
+function PbJsonB(V: Boolean): string;
 /// Checksum Algo of Buf[AFrom..ATo) with Buf[HoleFrom..HoleTo) as zeros
 /// (algorithm numbers as in the other runtimes).
 function PbChecksum(Algo: Integer; const Buf: TBytes; AFrom, ATo, HoleFrom, HoleTo: Int64): UInt64;
@@ -304,6 +306,14 @@ function PbBitsToSingle(V: UInt64): Single;
 function PbBitsToDouble(V: UInt64): Double;
 function PbSingleToBits(V: Single): UInt64;
 function PbDoubleToBits(V: Double): UInt64;
+/// An IEEE 754 half-precision value (float16) as a Single (exact).
+function PbF16ToSingle(V: UInt64): Single;
+/// The half-precision bits of V, rounded to nearest, ties to even; too large
+/// becomes infinity, too small (signed) zero, and every NaN $7E00.
+function PbSingleToF16(V: Single): UInt64;
+/// V rounded half away from zero and clamped to Lo..Hi (NaN gives 0): what a
+/// scale setter stores.
+function PbRoundClamp(V: Double; Lo, Hi: Int64): Int64;
 
 // ---- generated declarations ---------------------------------------------
 // @implementation
@@ -1859,7 +1869,14 @@ var
 begin
   F := FormatSettings;
   F.DecimalSeparator := '.';
+  if IsNan(V) or IsInfinite(V) then
+    Exit('null');
   Result := FloatToStrF(V, ffGeneral, 17, 0, F);
+end;
+
+function PbJsonB(V: Boolean): string;
+begin
+  if V then Result := 'true' else Result := 'false';
 end;
 
 type
@@ -1916,6 +1933,19 @@ begin
       end;
     end;
     Exit((Crc xor P.XorOut) and Mask);
+  end;
+  if Algo = 15 then
+  begin
+    // CRC-64/XZ: reflected, all ones in and out.
+    Crc := not UInt64(0);
+    for I := AFrom to ATo - 1 do
+    begin
+      if (I >= HoleFrom) and (I < HoleTo) then X := 0 else X := Buf[I];
+      Crc := Crc xor X;
+      for K := 0 to 7 do
+        if Crc and 1 <> 0 then Crc := (Crc shr 1) xor UInt64($C96C5795D7870F42) else Crc := Crc shr 1;
+    end;
+    Exit(not Crc);
   end;
   if Algo = 14 then A := 1 else A := 0;
   B := 0;
@@ -1988,6 +2018,99 @@ end;
 function PbDoubleToBits(V: Double): UInt64;
 begin
   Move(V, Result, 8);
+end;
+
+function PbF16ToSingle(V: UInt64): Single;
+var
+  Sign, Exp, Frac, Bits: UInt32;
+begin
+  Sign := UInt32((V and $8000) shl 16);
+  Exp := UInt32((V shr 10) and $1F);
+  Frac := UInt32(V and $3FF);
+  if Exp = 31 then
+  begin
+    if Frac = 0 then Bits := Sign or $7F800000 else Bits := $7FC00000;
+  end
+  else if Exp = 0 then
+  begin
+    if Frac = 0 then
+      Bits := Sign
+    else
+    begin
+      // Subnormal: normalise the fraction.
+      Exp := 113;
+      while Frac and $400 = 0 do
+      begin
+        Frac := Frac shl 1;
+        Dec(Exp);
+      end;
+      Bits := Sign or (Exp shl 23) or ((Frac and $3FF) shl 13);
+    end;
+  end
+  else
+    Bits := Sign or ((Exp + 112) shl 23) or (Frac shl 13);
+  Move(Bits, Result, 4);
+end;
+
+function PbSingleToF16(V: Single): UInt64;
+var
+  X, M, Half, Rem, Halfway, Sign: UInt32;
+  E, E16, Shift: Integer;
+begin
+  Move(V, X, 4);
+  Sign := (X shr 16) and $8000;
+  E := Integer((X shr 23) and $FF);
+  M := X and $7FFFFF;
+  if E = $FF then
+  begin
+    if M <> 0 then Exit($7E00);
+    Exit(Sign or $7C00);
+  end;
+  E16 := E - 112;
+  if E16 >= 31 then
+    Exit(Sign or $7C00);
+  if E16 <= 0 then
+  begin
+    if E16 < -10 then
+      Exit(Sign);
+    Shift := 14 - E16;
+    M := M or $800000;
+    Half := M shr Shift;
+    Rem := M and ((UInt32(1) shl Shift) - 1);
+    Halfway := UInt32(1) shl (Shift - 1);
+  end
+  else
+  begin
+    Half := (UInt32(E16) shl 10) or (M shr 13);
+    Rem := M and $1FFF;
+    Halfway := $1000;
+  end;
+  if (Rem > Halfway) or ((Rem = Halfway) and (Half and 1 = 1)) then
+    Inc(Half);
+  Result := Sign or Half;
+end;
+
+function PbRoundClamp(V: Double; Lo, Hi: Int64): Int64;
+var
+  T: Double;
+begin
+  if IsNan(V) then
+    Exit(0);
+  // Clamp first: Lo and Hi fit 32 bits, so the rest is exact.
+  if V <= Lo then
+    Exit(Lo);
+  if V >= Hi then
+    Exit(Hi);
+  T := Int(V);
+  if Abs(V - T) >= 0.5 then
+  begin
+    if V < 0 then T := T - 1 else T := T + 1;
+  end;
+  Result := Trunc(T);
+  if Result < Lo then
+    Result := Lo;
+  if Result > Hi then
+    Result := Hi;
 end;
 
 // ---- generated packets --------------------------------------------------

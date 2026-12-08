@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use packet_builder::Language;
+use packet_builder::generators::common::accessors;
 use packet_builder::generators::common::lua::index;
-use packet_builder::ir::Module;
+use packet_builder::ir::{Member, Module, Packet, ValueType};
 use serde_json::Value;
 
 use super::{Case, Target, packet, quote, resolve_path, run, which};
@@ -24,14 +25,21 @@ fn lua() -> Option<PathBuf> {
 }
 
 /// A `set` value: uint64 values above i64::MAX as hex, since Lua reads
-/// larger decimal literals as floats.
-fn set_literal(v: &Value) -> String {
+/// larger decimal literals as floats; floats with a `.`.
+fn set_literal(v: &Value, m: &Member) -> String {
     match v {
         Value::Number(n) if n.as_i64().is_none() && n.as_u64().is_some() => format!("0x{:x}", n.as_u64().unwrap()),
+        Value::Number(_) if matches!(m.ty, ValueType::Float { .. }) => super::set_literal_for(v, m),
         Value::Number(n) => n.to_string(),
         Value::String(s) => quote(s),
-        other => panic!("set values must be numbers or strings, got {}", other),
+        Value::Bool(b) => b.to_string(),
+        other => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
+}
+
+/// True when no member of `p` is called `name` (the generator skips such accessors).
+fn free(p: &Packet, name: &str) -> bool {
+    !p.members.iter().any(|m| m.name == name)
 }
 
 /// The driver: one generic runner over a table of cases (a function per
@@ -79,9 +87,10 @@ local function decode(C, d, args, version, source)
   return pcall(C.decode_from, M.PbReader.from_source(src))
 end
 
-local function run(C, h, version, set, frame, args, source)
+local function run(C, h, version, set, frame, args, source, defaults)
   local d = unhex(h)
-  local ok, p = decode(C, d, args, version, source)
+  local ok, p
+  if defaults then ok, p = true, C.new() else ok, p = decode(C, d, args, version, source) end
   if not ok then
     print('{"ok":false' .. fields(caught(p), "") .. "}")
   else
@@ -134,20 +143,31 @@ impl Target for LuaTarget {
         for c in cases {
             let p = packet(module, &c.packet);
             let ver = c.version.map(|v| v.to_string()).unwrap_or_else(|| "nil".into());
-            let set = if c.set.is_empty() {
-                "nil".to_string()
-            } else {
-                let body: String = c
-                    .set
-                    .iter()
-                    .map(|(path, v)| {
-                        let place: String =
-                            resolve_path(module, p, path).into_iter().map(|(_, m)| index(&m.name)).collect();
-                        format!(" p{} = {};", place, set_literal(v))
-                    })
-                    .collect();
-                format!("function(p){} end", body)
-            };
+            // Getters feed setters (re-encoding must still give the input),
+            // then `set`, `set_kind` and `set_value`.
+            let mut body = String::new();
+            for (m, _) in accessors::category_members(module, p) {
+                if free(p, &format!("{}_kind", m.name)) && free(p, &format!("set_{}_kind", m.name)) {
+                    let _ = write!(body, " local k = p:{0}_kind(); if k then p:set_{0}_kind(k) end;", m.name);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                if free(p, &format!("{}_value", m.name)) && free(p, &format!("set_{}_value", m.name)) {
+                    let _ = write!(body, " p:set_{0}_value(p:{0}_value());", m.name);
+                }
+            }
+            for (path, v) in &c.set {
+                let chain = resolve_path(module, p, path);
+                let place: String = chain.iter().map(|(_, m)| index(&m.name)).collect();
+                let _ = write!(body, " p{} = {};", place, set_literal(v, chain.last().unwrap().1));
+            }
+            for (name, kind) in &c.set_kind {
+                let _ = write!(body, " p:set_{}_kind({});", super::member(p, name).name, quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let _ = write!(body, " p:set_{}_value({:?});", super::member(p, name).name, v);
+            }
+            let set = if body.is_empty() { "nil".to_string() } else { format!("function(p){} end", body) };
             let source = match (c.source, c.unread) {
                 (false, _) => "false".to_string(),
                 (true, None) => "{}".to_string(),
@@ -155,17 +175,18 @@ impl Target for LuaTarget {
             };
             let _ = writeln!(
                 s,
-                "  {{ M{}, \"{}\", {}, {}, {}, {{ {} }}, {} }},",
+                "  {{ M{}, \"{}\", {}, {}, {}, {{ {} }}, {}, {} }},",
                 index(&p.name),
                 c.hex,
                 ver,
                 set,
                 super::has_frame(module, p),
                 c.arg_list(),
-                source
+                source,
+                c.defaults
             );
         }
-        s.push_str("}\n\nfor _, c in ipairs(cases) do run(c[1], c[2], c[3], c[4], c[5], c[6], c[7]) end\n");
+        s.push_str("}\n\nfor _, c in ipairs(cases) do run(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8]) end\n");
         s
     }
 

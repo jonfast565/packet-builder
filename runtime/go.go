@@ -17,6 +17,68 @@ func pbJSONHex(b []byte) string {
 	return string(append(out, '"'))
 }
 
+// pbJSONF returns a float as JSON: its shortest spelling, or null when it
+// is not finite.
+func pbJSONF(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "null"
+	}
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// pbF16ToF32 returns an IEEE 754 half-precision value (float16) as a float32 (exact).
+func pbF16ToF32(h uint16) float32 {
+	sign := float32(1)
+	if h&0x8000 != 0 {
+		sign = -1
+	}
+	exp, frac := int(h>>10&0x1f), float32(h&0x3ff)
+	switch {
+	case exp == 0:
+		return sign * frac * float32(math.Ldexp(1, -24))
+	case exp == 31 && frac == 0:
+		return sign * float32(math.Inf(1))
+	case exp == 31:
+		return float32(math.NaN())
+	}
+	return sign * (1024 + frac) * float32(math.Ldexp(1, exp-25))
+}
+
+// pbF32ToF16 returns the half-precision bits of f, rounded to nearest, ties
+// to even; too large becomes infinity, too small (signed) zero, and every
+// NaN 0x7e00.
+func pbF32ToF16(f float32) uint16 {
+	x := math.Float32bits(f)
+	sign := uint16(x>>16) & 0x8000
+	e := int(x >> 23 & 0xff)
+	m := x & 0x7fffff
+	if e == 0xff {
+		if m != 0 {
+			return 0x7e00
+		}
+		return sign | 0x7c00
+	}
+	e16 := e - 112
+	if e16 >= 31 {
+		return sign | 0x7c00
+	}
+	var half, rem, halfway uint32
+	if e16 <= 0 {
+		if e16 < -10 {
+			return sign
+		}
+		shift := uint(14 - e16)
+		m |= 0x800000
+		half, rem, halfway = m>>shift, m&(1<<shift-1), 1<<(shift-1)
+	} else {
+		half, rem, halfway = uint32(e16)<<10|m>>13, m&0x1fff, 0x1000
+	}
+	if rem > halfway || (rem == halfway && half&1 == 1) {
+		half++
+	}
+	return sign | uint16(half)
+}
+
 // pbJSONStr returns s as a JSON string literal (for ToJSON).
 func pbJSONStr(s string) string {
 	var b strings.Builder
@@ -1124,7 +1186,8 @@ var pbCRC = [8]struct {
 
 // pbChecksum computes algorithm algo over buf[from:to] with
 // buf[holeFrom:holeTo] as zeros. 8: Internet checksum (RFC 1071),
-// 9: Fletcher-16, 10: sum8, 11: xor8, 12: sum16, 13: sum32_fold16, 14: Adler-32.
+// 9: Fletcher-16, 10: sum8, 11: xor8, 12: sum16, 13: sum32_fold16, 14: Adler-32,
+// 15: CRC-64/XZ.
 func pbChecksum(algo int, buf []byte, from, to, holeFrom, holeTo int) uint64 {
 	at := func(i int) uint64 {
 		if i >= holeFrom && i < holeTo {
@@ -1204,6 +1267,19 @@ func pbChecksum(algo int, buf []byte, from, to, holeFrom, holeTo int) uint64 {
 			b = (b + a) % 65521
 		}
 		return b<<16 | a
+	case algo == 15:
+		crc := ^uint64(0)
+		for i := from; i < to; i++ {
+			crc ^= at(i)
+			for k := 0; k < 8; k++ {
+				if crc&1 != 0 {
+					crc = crc>>1 ^ 0xc96c5795d7870f42
+				} else {
+					crc >>= 1
+				}
+			}
+		}
+		return ^crc
 	default:
 		var a uint64
 		for i := from; i < to; i++ {

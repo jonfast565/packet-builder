@@ -31,7 +31,9 @@ fn read_call(scope: &Scope<'_, Cpp>, codec: &Codec, ty: &ValueType) -> (String, 
         _ => 0,
     };
     let int = |call: String| {
-        let value = if ty.is_signed() {
+        let value = if *ty == ValueType::Bool {
+            "*pb_a != 0".to_string()
+        } else if ty.is_signed() {
             format!("static_cast<{}>(pb::sext(*pb_a, {}))", st, width)
         } else {
             format!("static_cast<{}>(*pb_a)", st)
@@ -41,6 +43,9 @@ fn read_call(scope: &Scope<'_, Cpp>, codec: &Codec, ty: &ValueType) -> (String, 
     match codec {
         Codec::Bytes { nbytes, endian } => int(format!("pb_r.read_uint({}, {})", nbytes, Cpp::little(endian))),
         Codec::Bits { width } => int(format!("pb_r.read_bits({})", width)),
+        Codec::Float { width: 16, endian } => {
+            (format!("pb_r.read_uint(2, {})", Cpp::little(endian)), "pb::f16_to_f32(*pb_a)".into())
+        }
         Codec::Float { width: 32, endian } => (
             format!("pb_r.read_uint(4, {})", Cpp::little(endian)),
             "std::bit_cast<float>(static_cast<std::uint32_t>(*pb_a))".into(),
@@ -381,7 +386,9 @@ impl StepEmitter for Decoder<'_> {
             let m = self.scope.member(part.member);
             let st = scalar_type(&m.ty);
             let bits = format!("((pb_c >> {}) & 0x{:x}ULL)", part.shift, mask(part.width));
-            let value = if part.signed {
+            let value = if m.ty == ValueType::Bool {
+                format!("{} != 0", bits)
+            } else if part.signed {
                 format!("static_cast<{}>(pb::sext({}, {}))", st, bits, part.width)
             } else {
                 format!("static_cast<{}>({})", st, bits)

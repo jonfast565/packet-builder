@@ -15,6 +15,10 @@ impl ExprLang for Scope<'_, Go> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return self.place(member);
+        }
         let t = if ty == Ty::Float { "float64" } else { "int64" };
         format!("{}({})", t, self.place(member))
     }
@@ -149,6 +153,8 @@ pub fn store_value(expr: &TExpr, code: String, ty: &ValueType) -> String {
                 format!("{}(pbTrunc({}, {}, {}))", st, code, width, signed)
             }
         }
+        // Boolean expressions are stored as they are.
+        ValueType::Bool => code,
         _ => format!("{}({})", scalar_type(ty), code),
     }
 }

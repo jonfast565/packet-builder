@@ -25,6 +25,9 @@ fn write_elem(scope: &Scope<'_, Cpp>, out: &mut Out, codec: &Codec, ty: &ValueTy
             out.line(format!("pb_w.write_uint({}, {}, {});", wide, nbytes, Cpp::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("pb_w.write_bits({}, {});", wide, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pb_w.write_uint(pb::f32_to_f16({}), 2, {});", v, Cpp::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("pb_w.write_uint(std::bit_cast<std::uint32_t>({}), 4, {});", v, Cpp::little(endian)))
         }
@@ -319,7 +322,9 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = self.place(m);
-            if part.signed {
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+            } else if part.signed {
                 out.line(status(format!("pb_w.check_i(static_cast<std::int64_t>({}), {})", place, part.width)));
             } else {
                 out.line(status(format!("pb_w.check_u(static_cast<std::uint64_t>({}), {})", place, part.width)));

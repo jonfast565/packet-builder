@@ -4,10 +4,12 @@ use std::path::Path;
 use std::process::Command;
 
 use packet_builder::Language;
+use packet_builder::generators::common::accessors;
 use packet_builder::generators::python::ident;
 use packet_builder::ir::Module;
+use serde_json::Value;
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal_for, which};
 
 pub struct PythonTarget;
 
@@ -46,6 +48,8 @@ impl Target for PythonTarget {
                     p.name,
                     super::SOURCE_PAGE
                 );
+            } else if c.defaults {
+                let _ = writeln!(s, "        p = {}()", p.name);
             } else {
                 let _ = writeln!(
                     s,
@@ -59,13 +63,26 @@ impl Target for PythonTarget {
             s.push_str(
                 "    except PbError as e:\n        print('{\"ok\":false' + pb_e(e, '') + '}')\n        return\n",
             );
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                let _ = writeln!(s, "    k = p.{0}_kind()\n    if k is not None:\n        p.set_{0}_kind(k)", m.name);
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let _ = writeln!(s, "    p.set_{0}_value(p.{0}_value())", m.name);
+            }
             for (name, v) in &c.set {
-                let _ = writeln!(
-                    s,
-                    "    p.{} = {}",
-                    super::accessor(module, p, name, |_, m| ident(&m.name)),
-                    set_literal(v)
-                );
+                let m = super::resolve_path(module, p, name).last().unwrap().1;
+                let lit = match v {
+                    Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+                    _ => set_literal_for(v, m),
+                };
+                let _ = writeln!(s, "    p.{} = {}", super::accessor(module, p, name, |_, m| ident(&m.name)), lit);
+            }
+            for (name, kind) in &c.set_kind {
+                let _ = writeln!(s, "    assert p.set_{}_kind({})", super::member(p, name).name, quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let _ = writeln!(s, "    p.set_{}_value({:?})", super::member(p, name).name, v);
             }
             s.push_str("    v = p.to_json()\n");
             let enc = c.args_then(&ver);

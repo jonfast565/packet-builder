@@ -381,6 +381,7 @@
    function Pb_U (X : Integer_16) return Unsigned_64 is (Pb_I2U (Integer_64 (X)));
    function Pb_U (X : Integer_32) return Unsigned_64 is (Pb_I2U (Integer_64 (X)));
    function Pb_U (X : Integer_64) return Unsigned_64 is (Pb_I2U (X));
+   function Pb_U (X : Boolean) return Unsigned_64 is (if X then 1 else 0);
 
    -- ---- floats -------------------------------------------------------------
 
@@ -404,6 +405,72 @@
    Pb_NaN32 : constant IEEE_Float_32 := Pb_U32_To_F32 (16#7FC0_0000#);
    Pb_Inf32 : constant IEEE_Float_32 := Pb_U32_To_F32 (16#7F80_0000#);
    Pb_NInf32 : constant IEEE_Float_32 := Pb_U32_To_F32 (16#FF80_0000#);
+
+   --  An IEEE 754 half-precision value (float16, the low 16 bits of V) as
+   --  an IEEE_Float_32 (exact; every NaN becomes the quiet NaN).
+   function Pb_F16_To_F32 (V : Unsigned_64) return IEEE_Float_32 is
+      H    : constant Unsigned_32 := Unsigned_32 (V and 16#FFFF#);
+      Sign : constant Unsigned_32 := Shift_Left (H and 16#8000#, 16);
+      Exp  : constant Unsigned_32 := Shift_Right (H, 10) and 16#1F#;
+      Frac : Unsigned_32 := H and 16#3FF#;
+      E    : Unsigned_32 := 113;
+   begin
+      if Exp = 31 then
+         if Frac /= 0 then
+            return Pb_NaN32;
+         end if;
+         return Pb_U32_To_F32 (Sign or 16#7F80_0000#);
+      elsif Exp = 0 then
+         if Frac = 0 then
+            return Pb_U32_To_F32 (Sign);
+         end if;
+         --  Subnormal: normalize.
+         while (Frac and 16#400#) = 0 loop
+            Frac := Shift_Left (Frac, 1);
+            E := E - 1;
+         end loop;
+         return Pb_U32_To_F32 (Sign or Shift_Left (E, 23) or Shift_Left (Frac and 16#3FF#, 13));
+      end if;
+      return Pb_U32_To_F32 (Sign or Shift_Left (Exp + 112, 23) or Shift_Left (Frac, 13));
+   end Pb_F16_To_F32;
+
+   --  The half-precision bits of F, rounded to nearest, ties to even; too
+   --  large becomes infinity, too small (signed) zero, and every NaN 16#7E00#.
+   function Pb_F32_To_F16 (F : IEEE_Float_32) return Unsigned_64 is
+      X    : constant Unsigned_32 := Pb_F32_To_U32 (F);
+      Sign : constant Unsigned_32 := Shift_Right (X, 16) and 16#8000#;
+      E    : constant Integer := Integer (Shift_Right (X, 23) and 16#FF#);
+      E16  : constant Integer := E - 112;
+      M    : Unsigned_32 := X and 16#7F_FFFF#;
+      Half, Re, Halfway : Unsigned_32;
+      Shift : Natural;
+   begin
+      if E = 16#FF# then
+         if M /= 0 then
+            return 16#7E00#;
+         end if;
+         return Unsigned_64 (Sign or 16#7C00#);
+      elsif E16 >= 31 then
+         return Unsigned_64 (Sign or 16#7C00#);
+      elsif E16 <= 0 then
+         if E16 < -10 then
+            return Unsigned_64 (Sign);
+         end if;
+         Shift := 14 - E16;
+         M := M or 16#80_0000#;
+         Half := Shift_Right (M, Shift);
+         Re := M and (Shift_Left (1, Shift) - 1);
+         Halfway := Shift_Left (1, Shift - 1);
+      else
+         Half := Shift_Left (Unsigned_32 (E16), 10) or Shift_Right (M, 13);
+         Re := M and 16#1FFF#;
+         Halfway := 16#1000#;
+      end if;
+      if Re > Halfway or else (Re = Halfway and then (Half and 1) = 1) then
+         Half := Half + 1;
+      end if;
+      return Unsigned_64 (Sign or Half);
+   end Pb_F32_To_F16;
 
    function Pb_Is_Nan (X : IEEE_Float_64) return Boolean is
      ((Pb_F64_Bits (X) and 16#7FF0_0000_0000_0000#) = 16#7FF0_0000_0000_0000#
@@ -1547,7 +1614,9 @@
       (32, 16#82F6_3B78#, 16#FFFF_FFFF#, True, 16#FFFF_FFFF#));    --  crc32c
 
    --  The checksum of bytes From .. To - 1 of Buf (0-based); bytes in
-   --  Hole_From .. Hole_To - 1 count as zero.
+   --  Hole_From .. Hole_To - 1 count as zero. 0 .. 7: the CRCs above,
+   --  8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
+   --  12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ.
    function Pb_Checksum_Of
      (Algo : Natural; Buf : Pb_Byte_Array; From, To, Hole_From, Hole_To : Integer_64) return Unsigned_64
    is
@@ -1561,6 +1630,8 @@
          Crc := P.Init;
       elsif Algo = 14 then
          A := 1;
+      elsif Algo = 15 then
+         Crc := Unsigned_64'Last;
       end if;
       while I < To loop
          if (I >= Hole_From and then I < Hole_To) or else I < 0 or else I >= Integer_64 (Buf'Length) then
@@ -1608,6 +1679,15 @@
                when 14 =>
                   A := (A + X) mod 65521;
                   B := (B + A) mod 65521;
+               when 15 =>
+                  Crc := Crc xor X;
+                  for K in 1 .. 8 loop
+                     if (Crc and 1) /= 0 then
+                        Crc := Shift_Right (Crc, 1) xor 16#C96C_5795_D787_0F42#;
+                     else
+                        Crc := Shift_Right (Crc, 1);
+                     end if;
+                  end loop;
                when others =>
                   A := A xor X;
             end case;
@@ -1627,6 +1707,8 @@
          return Shift_Left (B, 8) or A;
       elsif Algo = 14 then
          return Shift_Left (B, 16) or A;
+      elsif Algo = 15 then
+         return not Crc;
       end if;
       return A;
    end Pb_Checksum_Of;

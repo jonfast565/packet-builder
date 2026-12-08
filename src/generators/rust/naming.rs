@@ -25,6 +25,7 @@ pub fn scalar_type(ty: &ValueType) -> String {
             format!("{}{}", if *signed { "i" } else { "u" }, storage_for(*width))
         }
         ValueType::Float { width } => format!("f{}", width),
+        ValueType::Bool => "bool".into(),
         ValueType::Mac => "[u8; 6]".into(),
         ValueType::Packet(n) | ValueType::Union(n) => n.clone(),
         ValueType::Str => "String".into(),

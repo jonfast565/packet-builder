@@ -35,11 +35,19 @@ fn range_check(out: &mut Out, ty: &ValueType, v: &str) {
 /// Write value `v` of `ty` with `codec`.
 fn write_elem(scope: &Scope<'_, Fortran>, out: &mut Out, codec: &Codec, ty: &ValueType, v: &str) {
     range_check(out, ty, v);
+    // A bool is written as 1 or 0.
+    let as_int = if *ty == ValueType::Bool { format!("merge(1_int64, 0_int64, {})", v) } else { v.to_string() };
+    let v = as_int.as_str();
     match codec {
         Codec::Bytes { nbytes, endian } => {
             out.line(format!("call pb_write_uint(pb_w, int({}, int64), {}, {})", v, nbytes, Fortran::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("call pb_write_bits(pb_w, int({}, int64), {})", v, width)),
+        Codec::Float { width: 16, endian } => out.line(format!(
+            "call pb_write_uint(pb_w, pb_f32_to_f16(real({}, real32)), 2, {})",
+            v,
+            Fortran::little(endian)
+        )),
         Codec::Float { width: 32, endian } => out.line(format!(
             "call pb_write_uint(pb_w, pb_f32_bits(real({}, real32)), 4, {})",
             v,
@@ -334,8 +342,14 @@ impl StepEmitter for Encoder<'_> {
         out.line(format!("{} = 0", c));
         for part in parts {
             let m = self.scope.member(part.member);
-            let v = format!("int({}, int64)", self.scope.field(m));
-            check_bits(out, &v, part.width, part.signed);
+            let v = if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                format!("merge(1_int64, 0_int64, {})", self.scope.field(m))
+            } else {
+                let v = format!("int({}, int64)", self.scope.field(m));
+                check_bits(out, &v, part.width, part.signed);
+                v
+            };
             out.line(format!("pbc = ior(pbc, ishft(iand({}, {}), {}))", v, int64(mask(part.width) as i64), part.shift));
         }
         match container {

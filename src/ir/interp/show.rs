@@ -80,6 +80,7 @@ fn scalar(module: &Module, m: Option<&Member>, v: &Value) -> String {
             }
         }
         Value::Float(f) => format!("{}", f),
+        Value::Bool(b) => b.to_string(),
         Value::Bytes(b) if b.is_empty() => "(empty)".into(),
         Value::Bytes(b) => {
             let shown: String = b.iter().take(MAX_BYTES).map(|x| format!("{:02x}", x)).collect();

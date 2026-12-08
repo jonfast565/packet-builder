@@ -13,7 +13,7 @@ mod naming;
 
 use crate::generators::common::{Mode, Out, Scope, StepEmitter, mask, param_var, string_literal};
 use crate::ir::frame::FrameLength;
-use crate::ir::{Codec, Dissector, Module, Packet};
+use crate::ir::{Codec, Dissector, Module, Packet, ValueType};
 use dissect::Dissector as Emitter;
 use naming::{WsLua, dissect_fn};
 
@@ -154,7 +154,11 @@ fn emit_frame_length(out: &mut Out, p: &Packet, f: &FrameLength) {
         };
         out.line(format!("pb_c = {}", raw));
         let bits = format!("((pb_c >> {}) & 0x{:x})", h.shift, mask(h.bits));
-        let v = if h.signed { format!("pb_sext({}, {})", bits, h.bits) } else { bits };
+        let v = match m.ty {
+            ValueType::Bool => format!("({} ~= 0)", bits),
+            _ if h.signed => format!("pb_sext({}, {})", bits, h.bits),
+            _ => bits,
+        };
         out.line(format!("{} = {}", scope.field(m), v));
         if h.when.is_some() {
             out.close("end");

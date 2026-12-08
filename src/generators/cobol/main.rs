@@ -31,8 +31,8 @@ M-MAIN.
     CLOSE PB-FILE
     STOP RUN.
 
-*> One line: `<Packet> <hex or -> [@version] [%program]
-*> [path=integer | path=#hex]...`. `%program`: decode through a source
+*> One line: `<Packet> <hex or -> [@version] [%program] [+]
+*> [path=integer | path=#hex | path=~bits]...`. `%program`: decode through a source
 *> (PB-SOPEN) that the program sets up, with the bytes in PB-IN.
 M-LINE.
     MOVE FUNCTION LENGTH(FUNCTION TRIM(M-REC TRAILING)) TO M-LEN
@@ -52,7 +52,7 @@ M-LINE.
         MOVE 64 TO M-TL
     END-IF
     MOVE M-REC(M-TS:M-TL) TO M-NAME
-    MOVE 0 TO PB-LEN PB-SETN PB-CVER M-BAD
+    MOVE 0 TO PB-LEN PB-SETN PB-CVER PB-DEFS M-BAD
     MOVE SPACES TO M-SRCP
     CALL "PB-SCLOSE"
 @RESET@
@@ -160,9 +160,15 @@ M-NIBBLE.
             MOVE "bad hex digit" TO M-MSG
     END-EVALUATE.
 
-*> `@N` (the protocol version) or `path=value`.
+*> `@N` (the protocol version), `+` (encode the defaults instead of
+*> decoding) or `path=value` (`#hex`: a string or category member name,
+*> `~N`: a real number given by its FLOAT-LONG bits, else an integer).
 M-OPTION.
     COMPUTE M-END = M-TS + M-TL
+    IF M-REC(M-TS:1) = "+"
+        MOVE 1 TO PB-DEFS
+        EXIT PARAGRAPH
+    END-IF
     IF M-REC(M-TS:1) = "@"
         COMPUTE M-I = M-TS + 1
         PERFORM M-DIGITS
@@ -206,12 +212,20 @@ M-OPTION.
         IF M-BLEN > 0
             MOVE M-BUF(1:M-BLEN) TO PB-ST-STR(PB-SETN)(1:M-BLEN)
         END-IF
+    ELSE IF M-I < M-END AND M-REC(M-I:1) = "~"
+        ADD 1 TO M-I
+        PERFORM M-DIGITS
+        MOVE M-W TO PB-W
+        CALL "PB-WRAP"
+        MOVE 3 TO PB-ST-KIND(PB-SETN)
+        MOVE PB-Z TO PB-ST-INT(PB-SETN)
     ELSE
         PERFORM M-DIGITS
         MOVE M-W TO PB-W
         CALL "PB-WRAP"
         MOVE 1 TO PB-ST-KIND(PB-SETN)
         MOVE PB-Z TO PB-ST-INT(PB-SETN)
+    END-IF
     END-IF.
 
 *> M-W := the decimal integer from M-I to M-END.

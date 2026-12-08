@@ -15,6 +15,9 @@ pub fn read_elem(scope: &Scope<'_, Swift>, codec: &Codec, ty: &ValueType) -> Str
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pbR.readUInt({}, {})", nbytes, Swift::little(endian)),
         Codec::Bits { width } => format!("pbR.readBits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("pbF16ToF32(pbR.readUInt(2, {}))", Swift::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!(
                 "Float(bitPattern: UInt32(truncatingIfNeeded: pbR.readUInt(4, {})))",
@@ -29,7 +32,9 @@ pub fn read_elem(scope: &Scope<'_, Swift>, codec: &Codec, ty: &ValueType) -> Str
         Codec::Packet(r) => return format!("{}.decodeFrom(pbR{})", r.name, call_args(scope, r)),
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
-    if ty.is_signed() {
+    if *ty == ValueType::Bool {
+        format!("{} != 0", raw)
+    } else if ty.is_signed() {
         format!("{}(truncatingIfNeeded: pbSext({}, {}))", st, raw, width)
     } else {
         format!("{}(truncatingIfNeeded: {})", st, raw)
@@ -294,7 +299,9 @@ impl StepEmitter for Decoder<'_> {
 pub fn bit_part(ty: &ValueType, shift: u32, width: u32, signed: bool) -> String {
     let bits = format!("((pb_c >> {}) & 0x{:x})", shift, mask(width));
     let st = scalar_type(ty);
-    if signed {
+    if *ty == ValueType::Bool {
+        format!("{} != 0", bits)
+    } else if signed {
         format!("{}(truncatingIfNeeded: pbSext({}, {}))", st, bits, width)
     } else {
         format!("{}(truncatingIfNeeded: {})", st, bits)

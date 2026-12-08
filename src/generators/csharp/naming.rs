@@ -24,12 +24,23 @@ pub fn prop_name(packet: &str, name: &str) -> String {
     }
 }
 
+/// The getter and setter of an accessor of member `m` of packet `p` (`kind`:
+/// `ColorKind`/`SetColorKind`; `value`: `TempValue`/`SetTempValue`), or None
+/// when either would clash with a member's property or the class's name.
+pub fn accessor_names(p: &Packet, m: &Member, what: &str) -> Option<(String, String)> {
+    let get = pascal_case(&format!("{}_{}", m.name, what));
+    let set = pascal_case(&format!("set_{}_{}", m.name, what));
+    let taken = |n: &str| n == p.name || p.members.iter().any(|x| prop_name(&p.name, &x.name) == n);
+    (!taken(&get) && !taken(&set)).then_some((get, set))
+}
+
 pub fn namespace(opts: &GenOptions) -> String {
     pascal_case(&opts.package)
 }
 
 pub fn scalar_type(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "bool".into(),
         ValueType::Int { width, signed } => match (storage_for(*width), signed) {
             (8, false) => "byte",
             (8, true) => "sbyte",
@@ -61,7 +72,24 @@ pub fn bytes_type(zero_copy: bool) -> &'static str {
     if zero_copy { "ReadOnlyMemory<byte>" } else { "byte[]" }
 }
 
-pub fn default_value(m: &Member) -> Option<String> {
+/// The static array holding the magic sequence of byte buffer `prop`, which
+/// zero-copy defaults are views of.
+pub fn magic_static(prop: &str) -> String {
+    format!("PbMagic{}", prop)
+}
+
+/// The default of member `m` (property `prop`); a byte buffer with a magic
+/// sequence starts out holding it: a copy, or (zero-copy, read-only) a view
+/// of a static array, so nothing is allocated.
+pub fn default_value(m: &Member, prop: &str, zero_copy: bool) -> Option<String> {
+    match (&m.array, &m.ty, m.magic_bytes()) {
+        (Some(_), ty, Some(_)) if ty.is_byte() && zero_copy => Some(magic_static(prop)),
+        (Some(_), ty, Some(b)) if ty.is_byte() => Some(super::decode::byte_list(b)),
+        _ => default_plain(m),
+    }
+}
+
+fn default_plain(m: &Member) -> Option<String> {
     match (&m.array, &m.ty) {
         (Some(_), ty) => Some(format!("Array.Empty<{}>()", scalar_type(ty))),
         (None, ValueType::Mac) => Some("new byte[6]".into()),

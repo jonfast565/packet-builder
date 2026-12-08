@@ -33,6 +33,7 @@ fn read_elem(scope: &Scope<'_, C>, out: &mut Out, codec: &Codec, ty: &ValueType,
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     }
     match ty {
+        ValueType::Bool => out.line(format!("{} = pb_u != 0;", lv)),
         ValueType::Int { width, signed: true } => out.line(format!("{} = ({})pb_sext(pb_u, {});", lv, st, width)),
         _ => out.line(format!("{} = ({})pb_u;", lv, st)),
     }
@@ -385,7 +386,9 @@ impl StepEmitter for Decoder<'_> {
             let m = self.scope.member(part.member);
             let st = scalar_type(&m.ty);
             let bits = format!("((pb_u >> {}) & UINT64_C(0x{:x}))", part.shift, mask(part.width));
-            let v = if part.signed {
+            let v = if m.ty == ValueType::Bool {
+                format!("{} != 0", bits)
+            } else if part.signed {
                 format!("({})pb_sext({}, {})", st, bits, part.width)
             } else {
                 format!("({}){}", st, bits)

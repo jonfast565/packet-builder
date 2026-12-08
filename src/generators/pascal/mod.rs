@@ -10,7 +10,7 @@ mod naming;
 mod packet;
 mod stream;
 
-pub use naming::{ident, type_name, unit_name};
+pub use naming::{accessor_names, ident, type_name, unit_name};
 
 use crate::generators::Backend;
 use crate::generators::common::{ConstEmitter, GenOptions, Out, const_pascal, runtime_source};

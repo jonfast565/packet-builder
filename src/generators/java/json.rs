@@ -8,9 +8,10 @@ use crate::ir::{Member, Packet, Union, ValueType};
 /// A Java expression of `v` (of type `ty`) as JSON text.
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("String.valueOf({})", v),
         ValueType::Int { width: 64, signed: false } => format!("Long.toUnsignedString({})", v),
         ValueType::Int { .. } => format!("String.valueOf({})", v),
-        ValueType::Float { .. } => format!("Double.toString((double){})", v),
+        ValueType::Float { .. } => format!("Pb.jsonF((double){})", v),
         ValueType::Mac => format!("Pb.jsonHex({})", v),
         ValueType::Str => format!("Pb.jsonStr({})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.toJson()", v),
@@ -36,7 +37,7 @@ fn append(out: &mut Out, m: &Member, place: &str) {
 /// `public String toJson()` inside the packet's class.
 pub fn emit_packet_json(out: &mut Out, p: &Packet) {
     out.line("");
-    out.line("/** The value as JSON: numbers, bytes as hex strings, unions as {\"kind\", \"value\"}. */");
+    out.line("/** The value as JSON: numbers (null when not finite), bytes as hex strings, unions as {\"kind\", \"value\"}. */");
     out.open("public String toJson() {");
     out.line("StringBuilder sb = new StringBuilder(\"{\");");
     for (i, m) in p.members.iter().enumerate() {

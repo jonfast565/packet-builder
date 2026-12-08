@@ -22,6 +22,9 @@ fn read_elem(scope: &Scope<'_, CSharp>, codec: &Codec, ty: &ValueType) -> String
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pbR.ReadUint({}, {})", nbytes, CSharp::little(endian)),
         Codec::Bits { width } => format!("pbR.ReadBits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("Pb.F16ToF32(pbR.ReadUint(2, {}))", CSharp::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!(
                 "BitConverter.Int32BitsToSingle(unchecked((int)pbR.ReadUint(4, {})))",
@@ -40,6 +43,7 @@ fn read_elem(scope: &Scope<'_, CSharp>, codec: &Codec, ty: &ValueType) -> String
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} != 0)", raw),
         ValueType::Int { width, signed: true } => format!("unchecked(({})Pb.Sext({}, {}))", st, raw, width),
         _ => format!("unchecked(({}){})", st, raw),
     }
@@ -287,7 +291,9 @@ impl StepEmitter for Decoder<'_> {
             let m = self.scope.member(part.member);
             let st = scalar_type(&m.ty);
             let bits = format!("((pbC >> {}) & 0x{:x}UL)", part.shift, mask(part.width));
-            let v = if part.signed {
+            let v = if m.ty == ValueType::Bool {
+                format!("({} != 0)", bits)
+            } else if part.signed {
                 format!("unchecked(({})Pb.Sext({}, {}))", st, bits, part.width)
             } else {
                 format!("unchecked(({}){})", st, bits)

@@ -5,6 +5,7 @@
 //! their elements through access values. Generated subprograms raise only
 //! `Pb_Error`; `Last_Error` says what went wrong.
 
+mod accessors;
 mod decode;
 mod encode;
 mod expr;
@@ -15,7 +16,7 @@ mod packet;
 mod stream;
 mod types;
 
-pub use naming::{ident, type_name, unit_name};
+pub use naming::{accessor_names, ident, type_name, unit_name};
 
 use crate::generators::Backend;
 use crate::generators::common::Boxes;

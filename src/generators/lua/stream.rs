@@ -4,7 +4,7 @@
 use super::naming::Lua;
 use crate::generators::common::lua::store_value;
 use crate::generators::common::{Dialect, Mode, Out, Scope, mask};
-use crate::ir::{Codec, Module, Packet};
+use crate::ir::{Codec, Module, Packet, ValueType};
 
 pub fn emit_streaming(out: &mut Out, module: &Module, p: &Packet) {
     if !p.params.is_empty() {
@@ -44,7 +44,11 @@ pub fn emit_streaming(out: &mut Out, module: &Module, p: &Packet) {
             _ => format!("r:read_bits({})", h.container_bits),
         };
         let bits = format!("(({} >> {}) & 0x{:x})", raw, h.shift, mask(h.bits));
-        let v = if h.signed { format!("pb_sext({}, {})", bits, h.bits) } else { bits };
+        let v = match m.ty {
+            ValueType::Bool => format!("({} ~= 0)", bits),
+            _ if h.signed => format!("pb_sext({}, {})", bits, h.bits),
+            _ => bits,
+        };
         out.line(format!("{} = {}", scope.field(m), v));
         if h.when.is_some() {
             out.close("end");

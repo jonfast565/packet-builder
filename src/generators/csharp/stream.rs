@@ -4,7 +4,7 @@
 use super::expr::store_value;
 use super::naming::{CSharp, scalar_type};
 use crate::generators::common::{Dialect, Mode, Out, Scope, mask};
-use crate::ir::{Codec, Module, Packet};
+use crate::ir::{Codec, Module, Packet, ValueType};
 
 pub fn emit_streaming(out: &mut Out, module: &Module, p: &Packet) {
     if !p.params.is_empty() {
@@ -64,7 +64,9 @@ pub fn emit_streaming(out: &mut Out, module: &Module, p: &Packet) {
         out.line(format!("ulong pbC = {};", raw));
         let bits = format!("((pbC >> {}) & 0x{:x}UL)", h.shift, mask(h.bits));
         let st = scalar_type(&m.ty);
-        let v = if h.signed {
+        let v = if m.ty == ValueType::Bool {
+            format!("({} != 0)", bits)
+        } else if h.signed {
             format!("unchecked(({})Pb.Sext({}, {}))", st, bits, h.bits)
         } else {
             format!("unchecked(({}){})", st, bits)

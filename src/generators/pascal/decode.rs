@@ -28,7 +28,9 @@ pub fn arm_test(arm: &Arm, arms: &[Arm], var: &str) -> Option<String> {
 /// `UInt16((pbC shr 3) and UInt64($7))`, sign-extended for signed parts.
 pub fn bits_value(ty: &ValueType, var: &str, shift: u32, width: u32, signed: bool) -> String {
     let bits = format!("(({} shr {}) and UInt64(${:X}))", var, shift, mask(width));
-    if signed {
+    if *ty == ValueType::Bool {
+        format!("({} <> 0)", bits)
+    } else if signed {
         format!("{}(PbSext({}, {}))", scalar_type(ty), bits, width)
     } else {
         format!("{}({})", scalar_type(ty), bits)
@@ -40,6 +42,9 @@ pub fn read_elem(scope: &Scope<'_, Pascal>, codec: &Codec, ty: &ValueType) -> St
     let raw = match codec {
         Codec::Bytes { nbytes, endian } => format!("pbR.ReadUint({}, {})", nbytes, Pascal::little(endian)),
         Codec::Bits { width } => format!("pbR.ReadBits({})", width),
+        Codec::Float { width: 16, endian } => {
+            return format!("PbF16ToSingle(pbR.ReadUint(2, {}))", Pascal::little(endian));
+        }
         Codec::Float { width: 32, endian } => {
             return format!("PbBitsToSingle(pbR.ReadUint(4, {}))", Pascal::little(endian));
         }
@@ -50,6 +55,7 @@ pub fn read_elem(scope: &Scope<'_, Pascal>, codec: &Codec, ty: &ValueType) -> St
         Codec::Str(_) => unreachable!("strings are handled by Decoder::string"),
     };
     match ty {
+        ValueType::Bool => format!("({} <> 0)", raw),
         ValueType::Int { width, signed: true } => format!("{}(PbSext({}, {}))", st, raw, width),
         _ => format!("{}({})", st, raw),
     }

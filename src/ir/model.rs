@@ -18,7 +18,7 @@ mod union;
 pub use super::wire::{BitPart, Codec, Count, Step, StrMode};
 pub use crate::ast::{Radix, TextEncoding, VarintKind};
 pub use constant::{Category, ConstVersion, Constant};
-pub use member::{Check, CheckKind, Member, MemberKind};
+pub use member::{Check, CheckKind, Member, MemberKind, Scale};
 pub use packet::{Assertion, Packet, PacketRef, Param};
 pub use types::{ValueType, storage_for};
 pub use union::{Arm, Union};

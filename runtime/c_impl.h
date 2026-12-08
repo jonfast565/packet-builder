@@ -671,8 +671,13 @@ PB_FN void pb_sb_u64(pb_sb *b, uint64_t v) {
     pb_sb_puts(b, t);
 }
 
+/* A float, or null when it is not finite. */
 PB_FN void pb_sb_f64(pb_sb *b, double v) {
     char t[40];
+    if (v != v || v - v != 0) {
+        pb_sb_puts(b, "null");
+        return;
+    }
     snprintf(t, sizeof t, "%.17g", v);
     pb_sb_puts(b, t);
 }
@@ -933,10 +938,20 @@ PB_FN void pb_patch_bits(pb_writer *w, size_t at, uint64_t value, unsigned width
 /* Checksum `algo` of buf[from..to), with buf[hole_from..hole_to) as zeros.
  * 0-7: CRCs (crc8, crc16_arc, crc16_ccitt_false, crc16_xmodem, crc16_kermit,
  * crc16_modbus, crc32, crc32c), 8: Internet checksum (RFC 1071),
- * 9: Fletcher-16, 10: sum8, 11: xor8, 12: sum16, 13: sum32_fold16, 14: Adler-32. */
+ * 9: Fletcher-16, 10: sum8, 11: xor8, 12: sum16, 13: sum32_fold16, 14: Adler-32,
+ * 15: CRC-64/XZ. */
 PB_FN uint64_t pb_checksum(unsigned algo, const uint8_t *buf, size_t from, size_t to, size_t hole_from, size_t hole_to) {
     size_t i;
     uint64_t a = algo == 14 ? 1 : 0, b = 0;
+    if (algo == 15) {
+        uint64_t crc = ~(uint64_t)0;
+        unsigned k;
+        for (i = from; i < to; i++) {
+            crc ^= (i >= hole_from && i < hole_to) ? 0 : buf[i];
+            for (k = 0; k < 8; k++) crc = (crc & 1) ? (crc >> 1) ^ UINT64_C(0xc96c5795d7870f42) : crc >> 1;
+        }
+        return ~crc;
+    }
     for (i = from; i < to; i++) {
         uint64_t x = (i >= hole_from && i < hole_to) ? 0 : buf[i];
         switch (algo) {
@@ -1209,6 +1224,48 @@ PB_FN uint64_t pb_f64_bits(double f) {
     uint64_t b;
     memcpy(&b, &f, 8);
     return b;
+}
+/* An IEEE 754 half-precision value (float16) as a float (exact). */
+PB_FN float pb_f16_from_bits(uint64_t bits) {
+    uint32_t h = (uint32_t)bits & 0xffffu, exp = (h >> 10) & 0x1fu, frac = h & 0x3ffu, x;
+    float f;
+    if (exp == 0) {
+        f = ldexpf((float)frac, -24);
+        return (h & 0x8000u) ? -f : f;
+    }
+    /* Normal, infinite or NaN: widen the bits. */
+    x = ((h & 0x8000u) << 16) | (exp == 31 ? 0x7f800000u | (frac << 13) : ((exp + 112) << 23) | (frac << 13));
+    if (exp == 31 && frac != 0) x = 0x7fc00000u;
+    memcpy(&f, &x, 4);
+    return f;
+}
+/* The half-precision bits of f, rounded to nearest, ties to even; too large
+ * becomes infinity, too small (signed) zero, and every NaN 0x7e00. */
+PB_FN uint64_t pb_f16_bits(float f) {
+    uint32_t x, m, half, rem, halfway, sign;
+    int e, e16;
+    memcpy(&x, &f, 4);
+    sign = (x >> 16) & 0x8000u;
+    e = (int)((x >> 23) & 0xffu);
+    m = x & 0x7fffffu;
+    if (e == 0xff) return m != 0 ? 0x7e00u : (sign | 0x7c00u);
+    e16 = e - 112;
+    if (e16 >= 31) return sign | 0x7c00u;
+    if (e16 <= 0) {
+        unsigned shift;
+        if (e16 < -10) return sign;
+        shift = (unsigned)(14 - e16);
+        m |= 0x800000u;
+        half = m >> shift;
+        rem = m & ((1u << shift) - 1);
+        halfway = 1u << (shift - 1);
+    } else {
+        half = ((uint32_t)e16 << 10) | (m >> 13);
+        rem = m & 0x1fffu;
+        halfway = 0x1000u;
+    }
+    if (rem > halfway || (rem == halfway && (half & 1u))) half++;
+    return sign | half;
 }
 
 /* Array helpers: element access (0 when out of range) and aggregates. */

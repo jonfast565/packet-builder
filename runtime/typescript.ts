@@ -550,7 +550,7 @@ export class PbReader extends PbTrace {
   /** Checksum `algo` of the input between two bit positions (whole bytes);
    * the bytes between `holeStart` and `holeEnd` count as zero. From a source
    * that cannot be read, the checksum of zeros (which then fails to match). */
-  checksum(algo: number, start: number, end: number, holeStart: number, holeEnd: number): number {
+  checksum(algo: number, start: number, end: number, holeStart: number, holeEnd: number): number | bigint {
     if (this.src) {
       const base = start >> 3;
       const n = Math.max((end >> 3) - base, 0);
@@ -735,7 +735,7 @@ export class PbWriter extends PbTrace {
 
   /** Checksum `algo` of the output between two bit positions (whole bytes);
    * the bytes between `holeStart` and `holeEnd` count as zero. */
-  checksum(algo: number, start: number, end: number, holeStart: number, holeEnd: number): number {
+  checksum(algo: number, start: number, end: number, holeStart: number, holeEnd: number): number | bigint {
     return pbChecksum(algo, this.buf.subarray(0, this.len), start >> 3, end >> 3, holeStart >> 3, holeEnd >> 3);
   }
 
@@ -932,8 +932,16 @@ const PB_CRC: [number, number, number, boolean, number][] = [
 
 /** Checksum `algo` of buf[start:end] with buf[holeStart:holeEnd] as zeros.
  * 8: Internet checksum (RFC 1071), 9: Fletcher-16, 10: sum8, 11: xor8,
- * 12: sum16, 13: sum32_fold16, 14: Adler-32. */
-function pbChecksum(algo: number, buf: Uint8Array, start: number, end: number, holeStart: number, holeEnd: number): number {
+ * 12: sum16, 13: sum32_fold16, 14: Adler-32, 15: CRC-64/XZ (a bigint, the
+ * only one). */
+function pbChecksum(
+  algo: number,
+  buf: Uint8Array,
+  start: number,
+  end: number,
+  holeStart: number,
+  holeEnd: number,
+): number | bigint {
   const data = buf.slice(start, end);
   for (let i = Math.max(holeStart, start); i < Math.min(holeEnd, end); i++) data[i - start] = 0;
   if (algo < 8) {
@@ -988,6 +996,14 @@ function pbChecksum(algo: number, buf: Uint8Array, start: number, end: number, h
       b = (b + a) % 65521;
     }
     return b * 65536 + a;
+  }
+  if (algo === 15) {
+    let crc = PB_MASK64;
+    for (const b of data) {
+      crc ^= BigInt(b);
+      for (let k = 0; k < 8; k++) crc = crc & 1n ? (crc >> 1n) ^ 0xc96c5795d7870f42n : crc >> 1n;
+    }
+    return crc ^ PB_MASK64;
   }
   let x = 0;
   for (const b of data) x ^= b;
@@ -1067,6 +1083,61 @@ function pbFPow(a: number, b: number): number {
   // IEEE pow: 1 to any power, and -1 to an infinite one, is 1.
   if (a === 1 || (a === -1 && (b === Infinity || b === -Infinity))) return 1;
   return Math.pow(a, b);
+}
+
+/** An IEEE 754 half-precision value (`float16`) as a number (exact). */
+function pbF16ToF32(h: number): number {
+  const sign = h & 0x8000 ? -1 : 1;
+  const exp = (h >> 10) & 0x1f;
+  const frac = h & 0x3ff;
+  if (exp === 0) return sign * frac * 2 ** -24;
+  if (exp === 31) return frac === 0 ? sign * Infinity : NaN;
+  return sign * (1024 + frac) * 2 ** (exp - 25);
+}
+
+/** Scratch space for a float's bits. */
+const PB_F32 = new DataView(new ArrayBuffer(4));
+
+/** The half-precision bits of `f` as a 32-bit float, rounded to nearest,
+ * ties to even; too large becomes infinity, too small (signed) zero, and
+ * every NaN 0x7e00. */
+function pbF32ToF16(f: number): number {
+  PB_F32.setFloat32(0, f);
+  const x = PB_F32.getUint32(0);
+  const sign = (x >>> 16) & 0x8000;
+  const e = (x >>> 23) & 0xff;
+  let m = x & 0x7fffff;
+  if (e === 0xff) return m !== 0 ? 0x7e00 : sign | 0x7c00;
+  const e16 = e - 112;
+  if (e16 >= 31) return sign | 0x7c00;
+  let half: number;
+  let rem: number;
+  let halfway: number;
+  if (e16 <= 0) {
+    if (e16 < -10) return sign;
+    const shift = 14 - e16;
+    m |= 0x800000;
+    half = m >>> shift;
+    rem = m & ((1 << shift) - 1);
+    halfway = 1 << (shift - 1);
+  } else {
+    half = (e16 << 10) | (m >>> 13);
+    rem = m & 0x1fff;
+    halfway = 0x1000;
+  }
+  if (rem > halfway || (rem === halfway && (half & 1) === 1)) half += 1;
+  return sign | half;
+}
+
+/** The raw value nearest `v`: rounded half away from zero, clamped to
+ * lo..hi; NaN gives 0. */
+function pbScaled(v: number, lo: number, hi: number): number {
+  if (Number.isNaN(v)) return 0;
+  const c = Math.min(Math.max(v, lo), hi);
+  const a = Math.abs(c);
+  let r = Math.floor(a);
+  if (a - r >= 0.5) r += 1;
+  return c < 0 ? -r || 0 : r;
 }
 
 function pbFtoi(v: number): bigint {

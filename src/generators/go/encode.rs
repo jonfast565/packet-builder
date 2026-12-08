@@ -9,6 +9,13 @@ use crate::generators::common::{Dialect, Mode, Out, PREFIX_LEN, Scope, StepEmitt
 use crate::ir::{Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, StrMode, TExpr, TextEncoding, ValueType};
 
 fn write_elem(out: &mut Out, codec: &Codec, ty: &ValueType, v: &str) {
+    let bool_bits;
+    let v = if *ty == ValueType::Bool {
+        bool_bits = format!("pbB2I({})", v);
+        &bool_bits
+    } else {
+        v
+    };
     if let ValueType::Int { width, signed } = ty
         && ty.needs_range_check()
     {
@@ -23,6 +30,9 @@ fn write_elem(out: &mut Out, codec: &Codec, ty: &ValueType, v: &str) {
             out.line(format!("pbW.WriteUint(uint64({}), {}, {})", v, nbytes, Go::little(endian)))
         }
         Codec::Bits { width } => out.line(format!("pbW.WriteBits(uint64({}), {})", v, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pbW.WriteUint(uint64(pbF32ToF16({})), 2, {})", v, Go::little(endian)))
+        }
         Codec::Float { width: 32, endian } => {
             out.line(format!("pbW.WriteUint(uint64(math.Float32bits({})), 4, {})", v, Go::little(endian)))
         }
@@ -281,8 +291,11 @@ impl StepEmitter for Encoder<'_> {
         out.line("var pbC uint64");
         for part in parts {
             let m = self.scope.member(part.member);
-            let place = format!("p.{}", field_name(&m.name));
-            if part.signed {
+            let mut place = format!("p.{}", field_name(&m.name));
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                place = format!("pbB2I({})", place);
+            } else if part.signed {
                 out.line(format!("pbW.CheckI(int64({}), {})", place, part.width));
             } else {
                 out.line(format!("pbW.CheckU(uint64({}), {})", place, part.width));

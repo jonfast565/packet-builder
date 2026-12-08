@@ -9,9 +9,10 @@ use crate::ir::{Packet, Union, ValueType};
 /// Expression giving the JSON of a single value of type `ty` held in `v`.
 fn elem(ty: &ValueType, v: &str) -> String {
     match ty {
+        ValueType::Bool => format!("strconv.FormatBool({})", v),
         ValueType::Int { signed: true, .. } => format!("strconv.FormatInt(int64({}), 10)", v),
         ValueType::Int { .. } => format!("strconv.FormatUint(uint64({}), 10)", v),
-        ValueType::Float { .. } => format!("strconv.FormatFloat(float64({}), 'g', -1, 64)", v),
+        ValueType::Float { .. } => format!("pbJSONF(float64({}))", v),
         ValueType::Mac => format!("pbJSONHex({}[:])", v),
         ValueType::Str => format!("pbJSONStr({})", v),
         ValueType::Packet(_) | ValueType::Union(_) => format!("{}.ToJSON()", v),

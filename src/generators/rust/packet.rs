@@ -1,11 +1,13 @@
 //! A Rust struct with `decode`/`encode` methods for one packet.
 
 use super::decode::Decoder;
+use super::decode::byte_list;
 use super::encode::Encoder;
 use super::naming::{Types, ident, scalar_type};
+use crate::generators::common::accessors::{category_members, float_text, int_bounds, scaled_members};
 use crate::generators::common::union::variant_name;
 use crate::generators::common::{Out, StepEmitter, magic_literal, member_category, param_var};
-use crate::ir::{Arm, Module, Packet, Union, ValueType};
+use crate::ir::{Arm, Module, Packet, Union};
 
 /// A Rust enum with one variant per arm.
 pub fn emit_union(out: &mut Out, u: &Union, types: &Types) {
@@ -49,13 +51,7 @@ pub fn arm_type(arm: &Arm, types: &Types) -> Option<String> {
 /// `<field>_kind()` and `set_<field>_kind()` for each open member tagged with a category:
 /// the raw value stays in the field; the accessor names it when the category does.
 fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
-    for m in &p.members {
-        let Some(cat) = member_category(m).and_then(|c| module.categories.iter().find(|x| x.name == c)) else {
-            continue;
-        };
-        if cat.flags || m.array.is_some() || !matches!(m.ty, ValueType::Int { .. }) {
-            continue;
-        }
+    for (m, cat) in category_members(module, p) {
         let (field, kind, repr) = (ident(&m.name), ident(&cat.name), scalar_type(&cat.ty));
         let stem = field.trim_start_matches("r#");
         out.line(format!("/// The [`{}`] value in `{}`, if the category names it.", kind, field));
@@ -71,11 +67,42 @@ fn emit_category_accessors(out: &mut Out, module: &Module, p: &Packet) {
     }
 }
 
+/// `<field>_value()` and `set_<field>_value()` for each member with `scale`.
+fn emit_scale_accessors(out: &mut Out, p: &Packet) {
+    for (m, s) in scaled_members(p) {
+        let field = ident(&m.name);
+        let stem = field.trim_start_matches("r#");
+        let (lo, hi) = int_bounds(&m.ty);
+        let (factor, offset) = (float_text(s.factor), float_text(s.offset));
+        let plus = if s.offset != 0.0 { format!(" + {}", offset) } else { String::new() };
+        out.line(format!("/// `{}` as a real number: raw * {}{}.", field, factor, plus));
+        out.open(format!("pub fn {}_value(&self) -> f64 {{", stem));
+        out.line(format!("self.{} as f64 * {}{}", field, factor, plus));
+        out.close("}");
+        out.line("");
+        out.line(format!(
+            "/// Store the raw value nearest `value` in `{}` (ties away from zero, clamped to {}..={}; NaN stores 0).",
+            field, lo, hi
+        ));
+        out.open(format!("pub fn set_{}_value(&mut self, value: f64) {{", stem));
+        out.line(format!("let raw = ((value - {}) / {}).round();", offset, factor));
+        out.line(format!(
+            "self.{} = if raw.is_nan() {{ 0 }} else {{ raw.clamp({}.0, {}.0) as {} }};",
+            field,
+            lo,
+            hi,
+            scalar_type(&m.ty)
+        ));
+        out.close("}");
+        out.line("");
+    }
+}
+
 pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types) {
     let name = &p.name;
     let g = types.generics(name);
 
-    let magic = p.members.iter().any(|m| m.magic().is_some());
+    let magic = p.members.iter().any(|m| m.magic().is_some() || m.magic_bytes().is_some());
     out.line(if magic { "#[derive(Debug, Clone, PartialEq)]" } else { "#[derive(Debug, Clone, PartialEq, Default)]" });
     out.open(format!("pub struct {}{} {{", name, g));
     for m in &p.members {
@@ -93,7 +120,12 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types) {
         out.open("fn default() -> Self {");
         out.open(format!("{} {{", name));
         for m in &p.members {
-            let v = magic_literal(m).unwrap_or_else(|| "Default::default()".into());
+            let v = match (magic_literal(m), m.magic_bytes()) {
+                (Some(v), _) => v,
+                (None, Some(b)) if types.member(m).starts_with("Cow") => format!("Cow::Borrowed(&{})", byte_list(b)),
+                (None, Some(b)) => format!("{}.to_vec()", byte_list(b)),
+                (None, None) => "Default::default()".into(),
+            };
             out.line(format!("{}: {},", ident(&m.name), v));
         }
         out.close("}");
@@ -113,6 +145,7 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, types: &Types) {
 
     out.open(format!("impl{} {}{} {{", g, name, g));
     emit_category_accessors(out, module, p);
+    emit_scale_accessors(out, p);
 
     // Zero-copy values borrow the input for 'a.
     let (data_ty, reader_ty) = if g.is_empty() { ("&[u8]", "PbReader") } else { ("&'a [u8]", "PbReader<'a>") };

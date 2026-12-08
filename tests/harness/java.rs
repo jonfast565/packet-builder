@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use packet_builder::generators::common::accessors;
 use packet_builder::generators::java::{class_name, field_name, outer_class, scalar_type};
 use packet_builder::ir::{Module, ValueType};
 use packet_builder::{GenOptions, Language};
@@ -39,7 +40,8 @@ fn literal(v: &Value, ty: &ValueType) -> String {
                 format!("({})({:?}d)", t, n.as_f64().unwrap())
             }
         }
-        other => panic!("set values must be numbers or strings, got {}", other),
+        Value::Bool(b) => b.to_string(),
+        other => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
 }
 
@@ -95,6 +97,8 @@ impl Target for JavaTarget {
                     class,
                     outer
                 )
+            } else if c.defaults {
+                format!("p = new {}();", class)
             } else {
                 format!("p = {}.decode(hex({}){});", class, quote(&c.hex), c.more_args() + &ver)
             };
@@ -103,11 +107,36 @@ impl Target for JavaTarget {
                 "        try {{ {} }} catch ({}.PbException e) {{ OUT.println(\"{{\\\"ok\\\":false\" + e(e, \"\") + \"}}\"); return; }}",
                 decode, outer
             );
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                let _ = writeln!(
+                    s,
+                    "        {{ String k = p.{}(); if (k != null) p.{}(k); }}",
+                    field_name(&format!("{}_kind", m.name)),
+                    field_name(&format!("set_{}_kind", m.name))
+                );
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let _ = writeln!(
+                    s,
+                    "        p.{}(p.{}());",
+                    field_name(&format!("set_{}_value", m.name)),
+                    field_name(&format!("{}_value", m.name))
+                );
+            }
             for (name, v) in &c.set {
                 let path = resolve_path(module, p, name);
                 let ty = &path.last().unwrap().1.ty;
                 let access: Vec<String> = path.iter().map(|(_, m)| field_name(&m.name)).collect();
                 let _ = writeln!(s, "        p.{} = {};", access.join("."), literal(v, ty));
+            }
+            for (name, kind) in &c.set_kind {
+                let setter = field_name(&format!("set_{}_kind", super::member(p, name).name));
+                let _ = writeln!(s, "        p.{}({});", setter, quote(kind));
+            }
+            for (name, v) in &c.set_value {
+                let setter = field_name(&format!("set_{}_value", super::member(p, name).name));
+                let _ = writeln!(s, "        p.{}({:?});", setter, v);
             }
             s.push_str("        String v = p.toJson();\n");
             s.push_str("        byte[] b;\n");

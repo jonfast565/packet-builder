@@ -20,6 +20,17 @@
 //!   ] }
 //! ```
 //! Unless `encoded` or an error is given, re-encoding must reproduce `hex`.
+//! `"defaults": true` encodes a default-constructed packet instead of
+//! decoding `hex` (members with `==` checks, byte sequences included, start
+//! with their magic values); the result must be `hex` (or `encoded`).
+//! `"set_kind": {"color": "blue"}` calls the category setter
+//! `set_<field>_kind` with that category member, and `"set_value": {"temp":
+//! 21.5}` the scale setter `set_<field>_value`, after `set` and before
+//! encoding. Before `set`, every driver also feeds each accessor getter back
+//! into its setter (`set_x_kind(x_kind())` when the value has a name,
+//! `set_x_value(x_value())`), so re-encoding checks the getters too.
+//! `set` values may be numbers (floats always spelled with a `.` for float
+//! members: `set_literal_for`), strings, or booleans for `bool` members.
 //! `"access": true` next to `"spec"` adds the views of `generate --access`
 //! (`<Packet>_<field>`), which cases decode like any other packet.
 //! `PB_ACCESS_ALL=1 cargo test` adds them to every spec, so every view of
@@ -78,6 +89,16 @@ pub struct Case {
     pub hex: String,
     /// Scalar members to overwrite before encoding: (member name, value).
     pub set: Vec<(String, Value)>,
+    /// `"defaults": true`: encode a default-constructed packet (members with
+    /// `==` checks hold their magic values) instead of decoding `hex`; the
+    /// encoding must give `hex` (or `encoded`).
+    pub defaults: bool,
+    /// Category setters to call before encoding (after `set`): (member, name
+    /// of a category member). Drivers call `set_<field>_kind`.
+    pub set_kind: Vec<(String, String)>,
+    /// Scale setters to call before encoding (after `set_kind`): (member,
+    /// real value). Drivers call `set_<field>_value`.
+    pub set_value: Vec<(String, f64)>,
     pub expect: Option<serde_json::Map<String, Value>>,
     pub error: bool,
     pub encode_error: bool,
@@ -104,6 +125,12 @@ pub struct Case {
 pub const SOURCE_PAGE: usize = 4;
 
 impl Case {
+    /// Whether the case builds its value other than by decoding `hex`
+    /// alone (`defaults`, `set_kind`, `set_value`).
+    pub fn mutates(&self) -> bool {
+        self.defaults || !self.set_kind.is_empty() || !self.set_value.is_empty()
+    }
+
     /// The arguments as a comma-separated list (empty without parameters).
     pub fn arg_list(&self) -> String {
         self.args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
@@ -178,6 +205,17 @@ fn load_spec(path: &Path) -> Spec {
             packet: c["packet"].as_str().expect("packet").to_string(),
             hex,
             set,
+            defaults: c.get("defaults").and_then(|d| d.as_bool()).unwrap_or(false),
+            set_kind: c
+                .get("set_kind")
+                .and_then(|s| s.as_object())
+                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().expect("category member name").into())).collect())
+                .unwrap_or_default(),
+            set_value: c
+                .get("set_value")
+                .and_then(|s| s.as_object())
+                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_f64().expect("number"))).collect())
+                .unwrap_or_default(),
             expect: c.get("expect").and_then(|e| e.as_object()).cloned(),
             error: c.get("error").and_then(|e| e.as_bool()).unwrap_or(false)
                 || error_kind.is_some()
@@ -232,7 +270,7 @@ fn load_spec(path: &Path) -> Spec {
 fn derived_cases(cases: &[Case]) -> Vec<Case> {
     let mut out = Vec::new();
     let mut seed: u64 = 0x9e3779b97f4a7c15;
-    for c in cases.iter().filter(|c| c.set.is_empty()) {
+    for c in cases.iter().filter(|c| c.set.is_empty() && !c.mutates()) {
         let bytes: Vec<u8> =
             (0..c.hex.len() / 2).map(|i| u8::from_str_radix(&c.hex[2 * i..2 * i + 2], 16).unwrap()).collect();
         let mut variants: Vec<Vec<u8>> = truncation_points(bytes.len()).map(|n| bytes[..n].to_vec()).collect();
@@ -254,6 +292,9 @@ fn derived_cases(cases: &[Case]) -> Vec<Case> {
                 packet: c.packet.clone(),
                 hex: v.iter().map(|b| format!("{:02x}", b)).collect(),
                 set: Vec::new(),
+                defaults: false,
+                set_kind: Vec::new(),
+                set_value: Vec::new(),
                 expect: None,
                 error: false,
                 encode_error: false,
@@ -337,12 +378,27 @@ pub fn accessor(module: &Module, p: &Packet, path: &str, name: impl Fn(&Packet, 
 }
 
 /// Literal for a `set` value: a number, or a double-quoted string literal
+/// (valid in every target language for printable text). Numbers for float
+/// members always have a `.` (`2051.0`).
+pub fn set_literal_for(v: &Value, m: &Member) -> String {
+    match (v, &m.ty) {
+        (Value::Number(n), packet_builder::ir::ValueType::Float { .. }) => {
+            let f = n.as_f64().expect("number");
+            let s = format!("{:?}", f);
+            if s.contains('.') || s.contains('e') { s } else { format!("{}.0", s) }
+        }
+        _ => set_literal(v),
+    }
+}
+
+/// Literal for a `set` value: a number, or a double-quoted string literal
 /// (valid in every target language for printable text).
 pub fn set_literal(v: &Value) -> String {
     match v {
         Value::Number(n) => n.to_string(),
         Value::String(s) => quote(s),
-        other => panic!("set values must be numbers or strings, got {}", other),
+        Value::Bool(b) => b.to_string(),
+        other => panic!("set values must be numbers, strings or booleans, got {}", other),
     }
 }
 

@@ -5,10 +5,11 @@ use std::path::Path;
 use std::process::Command;
 
 use packet_builder::Language;
-use packet_builder::generators::swift::ident;
+use packet_builder::generators::common::accessors;
+use packet_builder::generators::swift::{accessor_names, ident};
 use packet_builder::ir::Module;
 
-use super::{Case, Target, packet, run, set_literal, which};
+use super::{Case, Target, packet, run, set_literal_for, which};
 
 pub struct SwiftTarget;
 
@@ -84,17 +85,31 @@ func pbFrame(_ f: () throws -> Int?) -> String {
 
         // Per packet: the distinct `set` lists of its cases, numbered from 1.
         let mut sets: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        // Per packet: the numbers of the lists that start from a default value.
+        let mut defaults: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut table = String::new();
         let mut sourced: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
         for c in cases {
             let p = packet(module, &c.packet);
             let lists = sets.entry(&p.name).or_default();
             let mut index = 0;
-            if !c.set.is_empty() {
+            if !c.set.is_empty() || c.mutates() {
                 let mut body = String::new();
+                if c.defaults {
+                    body.push_str("_ = \"defaults\"; ");
+                }
                 for (name, v) in &c.set {
                     let place = super::accessor(module, p, name, |_, m| ident(&m.name));
-                    let _ = write!(body, "p.{} = {}; ", place, set_literal(v));
+                    let m = super::resolve_path(module, p, name).last().unwrap().1;
+                    let _ = write!(body, "p.{} = {}; ", place, set_literal_for(v, m));
+                }
+                for (name, kind) in &c.set_kind {
+                    let (_, set) = accessor_names(p, super::member(p, name), "Kind").unwrap();
+                    let _ = write!(body, "p.{}({}); ", set, super::quote(kind));
+                }
+                for (name, v) in &c.set_value {
+                    let (_, set) = accessor_names(p, super::member(p, name), "Value").unwrap();
+                    let _ = write!(body, "p.{}({:?}); ", set, v);
                 }
                 index = match lists.iter().position(|l| *l == body) {
                     Some(i) => i + 1,
@@ -103,6 +118,9 @@ func pbFrame(_ f: () throws -> Int?) -> String {
                         lists.len()
                     }
                 };
+                if c.defaults && !defaults.entry(&p.name).or_default().contains(&index) {
+                    defaults.entry(&p.name).or_default().push(index);
+                }
             }
             let ver = c.version.map(|v| v.to_string()).unwrap_or_else(|| "-".into());
             let args = if c.args.is_empty() { "-".to_string() } else { c.arg_list().replace(' ', "") };
@@ -142,7 +160,25 @@ func pbFrame(_ f: () throws -> Int?) -> String {
             } else {
                 s.push_str("        _ = u\n");
             }
-            let _ = writeln!(s, "        {} p = try {}", if lists.is_empty() { "let" } else { "var" }, decode);
+            if let Some(ds) = defaults.get(name) {
+                let ds: Vec<String> = ds.iter().map(|d| d.to_string()).collect();
+                decode = format!("([{}].contains(set) ? {}() : {})", ds.join(", "), name, decode);
+            }
+            // Getters feed setters: re-encoding must still give the input.
+            let mut identity = String::new();
+            for (m, _) in accessors::category_members(module, p) {
+                if let Some((get, set)) = accessor_names(p, m, "Kind") {
+                    let _ = writeln!(identity, "        if let k = p.{} {{ p.{}(k) }}", get, set);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                if let Some((get, set)) = accessor_names(p, m, "Value") {
+                    let _ = writeln!(identity, "        p.{}(p.{}())", set, get);
+                }
+            }
+            let mutable = !lists.is_empty() || !identity.is_empty();
+            let _ = writeln!(s, "        {} p = try {}", if mutable { "var" } else { "let" }, decode);
+            s.push_str(&identity);
             if !lists.is_empty() {
                 s.push_str("        switch set {\n");
                 for (i, body) in lists.iter().enumerate() {

@@ -15,6 +15,10 @@ impl ExprLang for Scope<'_, Zig> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return self.place(member);
+        }
         let f = if ty == Ty::Float { "pbF64" } else { "pbI64" };
         format!("{}({})", f, self.place(member))
     }

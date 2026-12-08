@@ -163,11 +163,14 @@ int32   = @{ "int32" }
 uint32  = @{ "uint32" }
 int64   = @{ "int64" }
 uint64  = @{ "uint64" }
+float16 = @{ "float16" }
 float32 = @{ "float32" }
 float64 = @{ "float64" }
 macaddr = @{ "macaddress" }
 datetime= @{ "datetime" }
 bytes_t = @{ "bytes" }     // raw byte blob
+bool_t  = @{ "bool" }      // one byte (one bit in a bitfield): 0 false, anything else true
+bool_bit = @{ "bool" ~ !(alnum | underscore) }
 
 // Built-in type names. Each alternative carries its own word-boundary check
 // so that e.g. "uint" does not match the start of "uint8" or "uint_count".
@@ -192,7 +195,7 @@ varint_t   = @{ "uleb128" | "sleb128" | "varint15" | "varint" | "zigzag" | "vlq"
 
 type_name = @{
     (uint8 | int8 | uint16 | int16 | uint32 | int32 | uint64 | int64
-    | float32 | float64 | macaddr | datetime | bytes_t
+    | float16 | float32 | float64 | macaddr | datetime | bytes_t | bool_t
     | uchar_t | char_t | byte_t | ushort_t | short_t | uint_t | int_t
     | halfword_t | word_t | dword_t | qword_t | cstring_t | string_t | varint_t) ~ kw_end
 }
@@ -266,8 +269,16 @@ range_call = { identifier ~ lparen ~ field_range ~ rparen }
 // Accessors & declarations
 declaration = {
     identifier ~ field_type ~ array_specifier? ~ until_clause? ~ term_clause? ~ text_encoding? ~ endianness?
-    ~ at_clause? ~ alignment? ~ window? ~ category_tag? ~ derivation? ~ constraint? ~ lenient_kw?
+    ~ at_clause? ~ alignment? ~ window? ~ category_tag? ~ scale_clause? ~ derivation? ~ constraint? ~ lenient_kw?
 }
+
+// `temp int16 scale 0.1 offset -40`: the raw integer stays in the field;
+// generated code adds accessors for raw * scale + offset. `scale` and
+// `offset` are not reserved: they only mean this after a field's type.
+scale_kw      = @{ "scale" ~ !(alnum | underscore) }
+offset_kw     = @{ "offset" ~ !(alnum | underscore) }
+signed_number = @{ "-"? ~ numeric_constant }
+scale_clause  = { scale_kw ~ signed_number ~ (offset_kw ~ signed_number)? }
 
 // `at offset`: the field is somewhere else, `offset` bytes from the start of
 // the packet (`at root offset`: of the whole input). Reading it does not
@@ -317,7 +328,7 @@ bitfield_declaration = {
     identifier ~ bitfield_kw ~ (type_name | bit_type) ~ endianness? ~ bit_order? ~ alignment?
     ~ lbracket ~ bitfield_member ~ (comma ~ bitfield_member)* ~ comma? ~ rbracket
 }
-bitfield_member = { identifier ~ bit_type ~ category_tag? ~ constraint? ~ lenient_kw? }
+bitfield_member = { identifier ~ (bit_type | bool_bit) ~ category_tag? ~ scale_clause? ~ constraint? ~ lenient_kw? }
 accessor    = { aggregate_accessor | qualified_accessor | direct_value_accessor }
 
 // `Category.member`: a named constant from a category (`Family.Category.member`

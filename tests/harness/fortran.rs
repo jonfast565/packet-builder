@@ -3,7 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use packet_builder::generators::fortran::{component, int_kind, kind_bits, module_name, real_kind, type_name};
+use packet_builder::generators::common::accessors;
+use packet_builder::generators::fortran::{
+    Accessor, accessor_name, component, init_name, int_kind, kind_bits, module_name, needs_init, real_kind, type_name,
+};
 use packet_builder::ir::{Module, ValueType};
 use packet_builder::{GenOptions, Language};
 use serde_json::Value;
@@ -44,6 +47,7 @@ fn f_text(s: &str) -> String {
 fn set_value(ty: &ValueType, v: &Value) -> String {
     match (ty, v) {
         (ValueType::Str, Value::String(s)) => f_text(s),
+        (ValueType::Bool, Value::Bool(b)) => (if *b { ".true." } else { ".false." }).into(),
         (ValueType::Float { width }, Value::Number(n)) => {
             format!("real({:e}_real64, {})", n.as_f64().expect("a number"), real_kind(*width))
         }
@@ -189,7 +193,7 @@ impl Target for FortranTarget {
         let mut data = String::new();
         for (ci, c) in cases.iter().enumerate() {
             let pi = module.packets.iter().position(|p| p.name == c.packet).expect("packet exists");
-            if !c.set.is_empty() {
+            if !c.set.is_empty() || !c.set_kind.is_empty() || !c.set_value.is_empty() {
                 sets[pi].push((ci, c));
             }
             let args: String = c.args.iter().map(|a| format!(" {}", a)).collect();
@@ -231,6 +235,25 @@ impl Target for FortranTarget {
             let _ = writeln!(s, "    type({}) :: pbh_p", t);
             s.push_str("    type(pb_error) :: pbh_e\n    integer(int8), allocatable :: pbh_b(:)\n");
             s.push_str("    character(len=:), allocatable :: pbh_v, pbh_s\n    integer(int64) :: pbh_n\n");
+            let kinds: Vec<_> = accessors::category_members(module, p).collect();
+            let scaled: Vec<_> = accessors::scaled_members(p).collect();
+            if !kinds.is_empty() {
+                s.push_str("    logical :: pbh_ok\n    character(len=:), allocatable :: pbh_kn\n");
+            }
+            // Cases that encode a default-constructed packet.
+            let defaults: Vec<String> = cases
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.defaults && c.packet == p.name)
+                .map(|(ci, _)| format!("pbh_case == {}", ci))
+                .collect();
+            if !defaults.is_empty() {
+                let _ = writeln!(s, "    if ({}) then", defaults.join(" .or. "));
+                if needs_init(p) {
+                    let _ = writeln!(s, "      call {}(pbh_p)", init_name(&p.name));
+                }
+                s.push_str("      pbh_e%kind = PB_OK\n    else\n");
+            }
             let source = cases.iter().any(|c| c.source && c.packet == p.name);
             if source {
                 s.push_str(
@@ -252,9 +275,24 @@ impl Target for FortranTarget {
             if source {
                 s.push_str("    end if\n");
             }
+            if !defaults.is_empty() {
+                s.push_str("    end if\n");
+            }
             s.push_str("    if (pbh_e%kind /= PB_OK) then\n");
             s.push_str("      write(*, '(a)') '{\"ok\":false' // pbh_err(pbh_e, '') // '}'\n");
             s.push_str("    else\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in &kinds {
+                let get = accessor_name(&p.name, &m.name, Accessor::Kind);
+                let set = accessor_name(&p.name, &m.name, Accessor::SetKind);
+                let _ = writeln!(s, "      pbh_kn = {}(pbh_p)", get);
+                let _ = writeln!(s, "      if (len(pbh_kn) > 0) pbh_ok = {}(pbh_p, pbh_kn)", set);
+            }
+            for (m, _) in &scaled {
+                let get = accessor_name(&p.name, &m.name, Accessor::Value);
+                let set = accessor_name(&p.name, &m.name, Accessor::SetValue);
+                let _ = writeln!(s, "      call {}(pbh_p, {}(pbh_p))", set, get);
+            }
             if !sets[pi].is_empty() {
                 s.push_str("      select case (pbh_case)\n");
                 for (ci, c) in &sets[pi] {
@@ -264,6 +302,15 @@ impl Target for FortranTarget {
                         let target: Vec<String> = chain.iter().map(|(_, m)| component(&m.name)).collect();
                         let ty = &chain.last().expect("a member").1.ty;
                         let _ = writeln!(s, "        pbh_p%{} = {}", target.join("%"), set_value(ty, v));
+                    }
+                    for (name, kind) in &c.set_kind {
+                        let set = accessor_name(&p.name, &super::member(p, name).name, Accessor::SetKind);
+                        let _ = writeln!(s, "        pbh_ok = {}(pbh_p, {})", set, f_text(kind));
+                        s.push_str("        if (.not. pbh_ok) error stop 'unknown category member'\n");
+                    }
+                    for (name, v) in &c.set_value {
+                        let set = accessor_name(&p.name, &super::member(p, name).name, Accessor::SetValue);
+                        let _ = writeln!(s, "        call {}(pbh_p, {:e}_real64)", set, v);
                     }
                 }
                 s.push_str("      end select\n");

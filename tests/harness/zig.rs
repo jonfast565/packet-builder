@@ -4,10 +4,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use packet_builder::Language;
+use packet_builder::generators::common::{accessors, pascal_case};
 use packet_builder::generators::zig::ident;
 use packet_builder::ir::{Module, ValueType};
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use super::{Case, Target, packet, quote, run, set_literal, set_literal_for, which};
+
+/// `colorKind` for member `color` and suffix `Kind`: the generated accessor.
+fn camel(name: &str, suffix: &str) -> String {
+    let pascal = format!("{}{}", pascal_case(name), suffix);
+    let mut chars = pascal.chars();
+    chars.next().map(|c| c.to_ascii_lowercase()).into_iter().chain(chars).collect()
+}
 
 pub struct ZigTarget;
 
@@ -104,8 +112,25 @@ impl Target for ZigTarget {
             if let Some((v, min, latest)) = c.versions(module) {
                 let _ = writeln!(s, "    try r.setVersion({}, {}, {});", v, min, latest);
             }
-            let _ = writeln!(s, "    if (pk.{}.decodeFrom(allocator, &r{})) |decoded| {{", p.name, c.more_args());
+            if c.defaults {
+                s.push_str("    _ = &r;\n");
+                let _ = writeln!(s, "    if (@as(anyerror!pk.{0}, pk.{0}{{}})) |decoded| {{", p.name);
+            } else {
+                let _ = writeln!(s, "    if (pk.{}.decodeFrom(allocator, &r{})) |decoded| {{", p.name, c.more_args());
+            }
             s.push_str("        var p = decoded;\n        defer p.deinit(allocator);\n");
+            // Getters feed setters: re-encoding must still give the input.
+            let free = |name: &str| !p.members.iter().any(|m| m.name == name);
+            for (m, _) in accessors::category_members(module, p) {
+                let (get, set) = (camel(&m.name, "Kind"), camel(&format!("set_{}", m.name), "Kind"));
+                if free(&get) && free(&set) {
+                    let _ = writeln!(s, "        if (p.{}()) |k| _ = p.{}(k);", get, set);
+                }
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let (get, set) = (camel(&m.name, "Value"), camel(&format!("set_{}", m.name), "Value"));
+                let _ = writeln!(s, "        p.{}(p.{}());", set, get);
+            }
             let mut compile_time_reject = false;
             for (name, v) in &c.set {
                 let m = super::resolve_path(module, p, name).last().unwrap().1;
@@ -115,15 +140,19 @@ impl Target for ZigTarget {
                         let _ = writeln!(s, "        allocator.free(p.{});", path);
                         let _ = writeln!(s, "        p.{} = try allocator.dupe(u8, {});", path, set_literal(v));
                     } else {
-                        let _ = writeln!(s, "        p.{} = {};", path, set_literal(v));
+                        let _ = writeln!(s, "        p.{} = {};", path, set_literal_for(v, m));
                     }
                 } else {
                     compile_time_reject = true;
                 }
             }
-            if c.set.is_empty() {
-                s.push_str("        _ = &p;\n");
+            for (name, kind) in &c.set_kind {
+                let _ = writeln!(s, "        _ = p.{}({});", camel(&format!("set_{}", name), "Kind"), quote(kind));
             }
+            for (name, v) in &c.set_value {
+                let _ = writeln!(s, "        p.{}({:?});", camel(&format!("set_{}", name), "Value"), v);
+            }
+            s.push_str("        _ = &p;\n");
             s.push_str("        try w.writeAll(\"{\\\"ok\\\":true,\\\"value\\\":\");\n");
             s.push_str("        try p.toJson(w);\n");
             if compile_time_reject {

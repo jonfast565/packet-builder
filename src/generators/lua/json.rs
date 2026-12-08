@@ -10,6 +10,7 @@ use crate::ir::{Member, Packet, Union, ValueType};
 /// The function turning one element of type `ty` into JSON.
 fn elem_fn(ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => "tostring".into(),
         ValueType::Int { width: 64, signed: false } => "pb_ustr".into(),
         ValueType::Int { .. } => "pb_json_int".into(),
         ValueType::Float { .. } => "pb_json_float".into(),

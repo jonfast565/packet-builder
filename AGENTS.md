@@ -68,6 +68,13 @@ code between backends.
   `Member::derived_expr`, `Packet::encode_calc_members`,
   `Packet::depends_on_wire`, `Packet::marks`) replace repeated `match`
   blocks; `common::union` holds the arm tests every backend's `switch` uses.
+- `common::accessors` decides which members get the extra accessors
+  (`category_members` for `<field>_kind`, `scaled_members` for
+  `<field>_value`, with `int_bounds`, `float_text`, `first_names`); every
+  backend uses it, so they agree. Rust and C++ return their category enums;
+  the others return the member's name (see README, Constants). Free-function
+  backends (C, Fortran) spell getters `<P>_get_<field>_...` so they cannot
+  clash with a `generate --access` view named `<P>_<field>_set`.
 
 ### Runtimes and errors
 

@@ -356,7 +356,9 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = format!("p->{}", ident(&m.name));
-            if part.signed {
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+            } else if part.signed {
                 out.line(format!("PB_CHECK(pb_check_i((int64_t){}, {}));", place, part.width));
             } else {
                 out.line(format!("PB_CHECK(pb_check_u((uint64_t){}, {}));", place, part.width));

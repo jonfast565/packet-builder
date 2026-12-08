@@ -162,10 +162,12 @@ pub enum Checksum {
     Sum32Fold16,
     /// Adler-32 (RFC 1950, zlib).
     Adler32,
+    /// CRC-64/XZ (reflected ECMA-182 polynomial, all-ones init and final XOR).
+    Crc64,
 }
 
 impl Checksum {
-    pub const ALL: [Checksum; 15] = [
+    pub const ALL: [Checksum; 16] = [
         Checksum::Crc8,
         Checksum::Crc16Arc,
         Checksum::Crc16CcittFalse,
@@ -181,6 +183,7 @@ impl Checksum {
         Checksum::Sum16,
         Checksum::Sum32Fold16,
         Checksum::Adler32,
+        Checksum::Crc64,
     ];
 
     /// The name used in packet descriptions.
@@ -201,6 +204,7 @@ impl Checksum {
             Checksum::Sum16 => "sum16",
             Checksum::Sum32Fold16 => "sum32_fold16",
             Checksum::Adler32 => "adler32",
+            Checksum::Crc64 => "crc64",
         }
     }
 
@@ -218,6 +222,7 @@ impl Checksum {
         match self {
             Checksum::Crc8 | Checksum::Sum8 | Checksum::Xor8 => 8,
             Checksum::Crc32 | Checksum::Crc32c | Checksum::Adler32 => 32,
+            Checksum::Crc64 => 64,
             _ => 16,
         }
     }

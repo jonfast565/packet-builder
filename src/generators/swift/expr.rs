@@ -28,6 +28,10 @@ impl ExprLang for Scope<'_, Swift> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return self.place(member);
+        }
         let f = if ty == Ty::Float { "pbF" } else { "pbI" };
         format!("{}({})", f, self.place(member))
     }

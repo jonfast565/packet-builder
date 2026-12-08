@@ -19,11 +19,15 @@ fn write_elem(scope: &Scope<'_, CSharp>, out: &mut Out, codec: &Codec, ty: &Valu
         ValueType::Mac => out.line(format!("pbW.CheckLen({}.Length, 6);", v)),
         _ => {}
     }
+    let int = if *ty == ValueType::Bool { format!("({} ? 1UL : 0UL)", v) } else { format!("unchecked((ulong){})", v) };
     match codec {
         Codec::Bytes { nbytes, endian } => {
-            out.line(format!("pbW.WriteUint(unchecked((ulong){}), {}, {});", v, nbytes, CSharp::little(endian)))
+            out.line(format!("pbW.WriteUint({}, {}, {});", int, nbytes, CSharp::little(endian)))
         }
-        Codec::Bits { width } => out.line(format!("pbW.WriteBits(unchecked((ulong){}), {});", v, width)),
+        Codec::Bits { width } => out.line(format!("pbW.WriteBits({}, {});", int, width)),
+        Codec::Float { width: 16, endian } => {
+            out.line(format!("pbW.WriteUint(Pb.F32ToF16({}), 2, {});", v, CSharp::little(endian)))
+        }
         Codec::Float { width: 32, endian } => out.line(format!(
             "pbW.WriteUint(unchecked((uint)BitConverter.SingleToInt32Bits({})), 4, {});",
             v,
@@ -288,6 +292,11 @@ impl StepEmitter for Encoder<'_> {
         for part in parts {
             let m = self.scope.member(part.member);
             let place = self.scope.field(m);
+            if m.ty == ValueType::Bool {
+                // A bool always fits its bit.
+                out.line(format!("pbC |= ({} ? 1UL : 0UL) << {};", place, part.shift));
+                continue;
+            }
             if part.signed {
                 out.line(format!("pbW.CheckI((long){}, {});", place, part.width));
             } else {

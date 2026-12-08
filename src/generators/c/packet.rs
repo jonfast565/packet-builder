@@ -5,7 +5,7 @@ use super::decode::Decoder;
 use super::encode::Encoder;
 use super::naming::{ident, len_ident, scalar_type};
 use crate::generators::common::{Out, StepEmitter, magic_literal, member_category, param_var};
-use crate::ir::{Arm, Packet, Union, ValueType};
+use crate::ir::{Arm, Member, Packet, Union, ValueType};
 
 /// The C name of a union arm's kind constant (`MESSAGEBODY_TEXT`).
 pub fn arm_kind(u: &str, arm: &Arm) -> String {
@@ -126,6 +126,16 @@ pub fn emit_declarations(out: &mut Out, p: &Packet, zero_copy: bool) {
     out.line(format!("void {}_init({} *p);", name, name));
 }
 
+/// The bytes a byte buffer member defaults to (`== x"..."`).
+fn magic_bytes(m: &Member) -> Option<&[u8]> {
+    m.magic_bytes().filter(|_| m.array.is_some() && m.ty.is_byte())
+}
+
+/// The static array holding member `m`'s default bytes.
+fn magic_var(p: &Packet, m: &Member) -> String {
+    format!("pb_magic_{}_{}", p.name, m.name)
+}
+
 /// `, uint8_t pbp_a`: the parameters in signatures.
 fn param_decl(p: &Packet) -> String {
     p.params.iter().map(|x| format!(", {} {}", scalar_type(&x.ty), param_var(&x.name))).collect()
@@ -143,10 +153,26 @@ pub fn emit_implementation(out: &mut Out, p: &Packet, zero_copy: bool) {
     let decl = param_decl(p);
     let pass: String = p.params.iter().map(|x| format!(", {}", param_var(&x.name))).collect();
 
+    // Byte sequences members default to (`== x"..."`).
+    for m in &p.members {
+        if let Some(b) = magic_bytes(m) {
+            let mut items: Vec<String> = b.iter().map(|x| format!("0x{:02x}", x)).collect();
+            if items.is_empty() {
+                items.push("0".into());
+            }
+            out.line(format!("static const uint8_t {}[{}] = {{{}}};", magic_var(p, m), items.len(), items.join(", ")));
+        }
+    }
+
     // init
     out.open(format!("void {}_init({} *p) {{", name, name));
     out.line("memset(p, 0, sizeof *p);");
     for m in &p.members {
+        if let Some(b) = magic_bytes(m) {
+            let ty = if zero_copy { "const uint8_t *" } else { "uint8_t *" };
+            out.line(format!("p->{} = ({}){};", ident(&m.name), ty, magic_var(p, m)));
+            out.line(format!("p->{} = {};", len_ident(p, m), b.len()));
+        }
         match (&m.array, &m.ty, magic_literal(m)) {
             (None, ValueType::Packet(n), _) => out.line(format!("{}_init(&p->{});", n, ident(&m.name))),
             (None, ValueType::Int { signed, .. }, Some(v)) => {
@@ -187,8 +213,11 @@ pub fn emit_implementation(out: &mut Out, p: &Packet, zero_copy: bool) {
                     out.line(format!("for (pb_i = 0; pb_i < p->{}; pb_i++) {}_free(&p->{}[pb_i]);", len, n, id));
                     out.close("}");
                 }
-                // Zero-copy byte buffers belong to the input.
-                if !(zero_copy && ty.is_byte()) {
+                // Zero-copy byte buffers belong to the input, and defaults
+                // to the program.
+                if magic_bytes(m).is_some() && !zero_copy {
+                    out.line(format!("if (p->{} != (uint8_t *){}) free(p->{});", id, magic_var(p, m), id));
+                } else if !(zero_copy && ty.is_byte()) {
                     out.line(format!("free(p->{});", id));
                 }
                 out.line(format!("p->{} = NULL;", id));

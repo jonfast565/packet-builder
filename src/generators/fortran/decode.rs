@@ -45,9 +45,11 @@ pub fn bits_value(ty: &ValueType, var: &str, shift: u32, width: u32, signed: boo
     convert_int(v, ty)
 }
 
-/// An int64 holding a value that fits `ty`, converted to its storage.
+/// An int64 holding a value that fits `ty`, converted to its storage
+/// (any nonzero value is true for a `bool`).
 fn convert_int(v: String, ty: &ValueType) -> String {
     match ty {
+        ValueType::Bool => format!("({} /= 0_int64)", v),
         ValueType::Int { width, signed } => {
             let kind = int_kind(*width, *signed);
             if kind == "int64" { v } else { format!("int({}, {})", v, kind) }
@@ -72,6 +74,10 @@ pub fn read_raw(codec: &Codec) -> String {
 pub fn read_value(codec: &Codec, ty: &ValueType) -> String {
     let raw = read_raw(codec);
     match (ty, codec) {
+        (ValueType::Float { width }, Codec::Float { width: 16, .. }) => {
+            format!("real(pb_f16_to_f32({}), {})", raw, real_kind(*width))
+        }
+        (ValueType::Bool, _) => format!("({} /= 0_int64)", raw),
         (ValueType::Float { width }, Codec::Float { width: 32, .. }) => {
             format!("real(pb_bits_f32({}), {})", raw, real_kind(*width))
         }

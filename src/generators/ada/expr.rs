@@ -47,6 +47,10 @@ impl ExprLang for Scope<'_, Ada> {
     }
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
+        if ty == Ty::Bool {
+            // A `bool` member.
+            return place(self, member);
+        }
         if ty == Ty::Float {
             format!("Pb_F ({})", place(self, member))
         } else {

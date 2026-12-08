@@ -7,7 +7,9 @@ use packet_builder::Language;
 use packet_builder::generators::rust::ident;
 use packet_builder::ir::Module;
 
-use super::{Case, Target, packet, quote, run, set_literal, which};
+use packet_builder::generators::common::accessors;
+
+use super::{Case, Target, packet, quote, run, set_literal, set_literal_for, which};
 
 pub struct RustTarget;
 
@@ -48,6 +50,8 @@ impl Target for RustTarget {
                     to,
                     p.name
                 );
+            } else if c.defaults {
+                let _ = writeln!(s, "    match Ok::<{0}, PbError>({0}::default()) {{", p.name);
             } else {
                 match c.version {
                     Some(v) => {
@@ -73,13 +77,41 @@ impl Target for RustTarget {
             }
             s.push_str("        Err(e) => println!(\"{{\\\"ok\\\":false,{}}}\", pb_e(&e, \"\")),\n");
             s.push_str("        Ok(mut p) => {\n");
+            // Getters feed setters: re-encoding must still give the input.
+            for (m, _) in accessors::category_members(module, p) {
+                let stem = ident(&m.name).trim_start_matches("r#").to_string();
+                let _ = writeln!(s, "            if let Some(k) = p.{0}_kind() {{ p.set_{0}_kind(k); }}", stem);
+            }
+            for (m, _) in accessors::scaled_members(p) {
+                let stem = ident(&m.name).trim_start_matches("r#").to_string();
+                let _ = writeln!(s, "            p.set_{0}_value(p.{0}_value());", stem);
+            }
             for (name, v) in &c.set {
+                let target = super::accessor(module, p, name, |_, m| ident(&m.name));
+                let m = super::resolve_path(module, p, name).last().unwrap().1;
+                let lit = if v.is_string() {
+                    format!("{}.to_string().into()", set_literal(v))
+                } else {
+                    set_literal_for(v, m)
+                };
+                let _ = writeln!(s, "            p.{} = {};", target, lit);
+            }
+            for (name, kind) in &c.set_kind {
+                let m = super::member(p, name);
+                let cat = module.categories.iter().find(|x| Some(&x.name) == m.category.as_ref()).unwrap();
+                let k = cat.members.iter().find(|x| &x.name == kind).unwrap();
+                let stem = ident(&m.name).trim_start_matches("r#").to_string();
                 let _ = writeln!(
                     s,
-                    "            p.{} = {};",
-                    super::accessor(module, p, name, |_, m| ident(&m.name)),
-                    if v.is_string() { format!("{}.to_string().into()", set_literal(v)) } else { set_literal(v) }
+                    "            p.set_{}_kind({}::from_number({}).unwrap());",
+                    stem,
+                    ident(&cat.name),
+                    k.value
                 );
+            }
+            for (name, v) in &c.set_value {
+                let stem = ident(&super::member(p, name).name).trim_start_matches("r#").to_string();
+                let _ = writeln!(s, "            p.set_{}_value({:?});", stem, v);
             }
             s.push_str("            let v = p.to_json();\n");
             match c.version {
