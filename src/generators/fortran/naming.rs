@@ -197,6 +197,11 @@ pub fn type_name(name: &str) -> String {
     fit(n, MAX_NAME - "_try_decode".len())
 }
 
+/// The subroutine moving a value of packet or union `name` (`moves.rs`).
+pub fn move_name(name: &str) -> String {
+    format!("pb_move_{}", type_name(name))
+}
+
 /// The module name: the package, made an identifier (the file is
 /// `<package>.f90`).
 pub fn module_name(opts: &GenOptions) -> String {

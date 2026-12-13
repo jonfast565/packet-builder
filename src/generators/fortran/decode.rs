@@ -3,8 +3,9 @@
 
 use super::expr::{int64, last_var, store_value};
 use super::locals::Locals;
+use super::moves::moved_element;
 use super::naming::{
-    Fortran, arm_component, byte_list, component, elem_type, f_string, int_kind, real_kind, type_name,
+    Fortran, arm_component, byte_list, component, elem_type, f_string, int_kind, move_name, real_kind, type_name,
 };
 use crate::generators::common::{Dialect, Mode, Out, PREFIX_LEN, Scope, StepEmitter, mark_var, mask};
 use crate::ir::{Arm, BitPart, Codec, Count, Mark, Member, Packet, PacketRef, StrMode, TExpr, Ty, ValueType};
@@ -164,13 +165,17 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    /// The local an `until` condition reads, set from element `elem`.
-    fn set_last(&self, out: &mut Out, ty: &ValueType, elem: &str) {
+    /// `if (cond) exit` after element `elem` of an `until` array, which the
+    /// condition reads as `last` (`expr::last_var`). A packet is bound with
+    /// `associate`, not copied (see `moves`).
+    fn exit_when(&self, out: &mut Out, ty: &ValueType, elem: &str, cond: &TExpr) {
+        if let ValueType::Packet(n) | ValueType::Union(n) = ty {
+            out.open(format!("associate ({} => {})", last_var(Some(n), Ty::Int), elem));
+            out.line(format!("if ({}) exit", self.scope.expr(cond)));
+            out.close("end associate");
+            return;
+        }
         match ty {
-            ValueType::Packet(n) | ValueType::Union(n) => {
-                let v = self.locals.var(last_var(Some(n), Ty::Int), &format!("type({})", type_name(n)));
-                out.line(format!("{} = {}", v, elem));
-            }
             ValueType::Float { .. } => {
                 let v = self.locals.var(last_var(None, Ty::Float), "real(real64)");
                 out.line(format!("{} = real({}, real64)", v, elem));
@@ -183,6 +188,21 @@ impl<'a> Decoder<'a> {
                 let v = self.locals.var(last_var(None, Ty::Int), "integer(int64)");
                 out.line(format!("{} = int({}, int64)", v, elem));
             }
+        }
+        out.line(format!("if ({}) exit", self.scope.expr(cond)));
+    }
+
+    /// `to(1:pbn) = from(1:pbn)`, or for packets and unions a move of each
+    /// element (`moves`), which never copies.
+    fn move_elements(&self, out: &mut Out, ty: &ValueType, to: &str, from: &str) {
+        match moved_element(ty) {
+            Some(n) => {
+                let k = self.locals.var("pbk", "integer(int64)");
+                out.open(format!("do {} = 1, pbn", k));
+                out.line(format!("call {}({}({}), {}({}))", move_name(n), from, k, to, k));
+                out.close("end do");
+            }
+            None => out.line(format!("{}(1:pbn) = {}(1:pbn)", to, from)),
         }
     }
 }
@@ -413,18 +433,21 @@ impl StepEmitter for Decoder<'_> {
                 out.line("call pb_at_index(pb_r, pbn)");
                 out.open(format!("if (pbn == size({}, kind=int64)) then", target));
                 out.line(format!("allocate({}(2 * pbn + 4))", tmp));
-                out.line(format!("{}(1:pbn) = {}(1:pbn)", tmp, target));
+                self.move_elements(out, ty, &tmp, &target);
                 out.line(format!("call move_alloc({}, {})", tmp, target));
                 out.close("end if");
                 out.line("pbn = pbn + 1");
                 self.read_into(out, codec, ty, &format!("{}(pbn){}", target, mac), false, byte);
                 if let Count::Until(cond) = count {
-                    self.set_last(out, ty, &format!("{}(pbn)", target));
-                    out.line(format!("if ({}) exit", self.scope.expr(cond)));
+                    self.exit_when(out, ty, &format!("{}(pbn)", target), cond);
                 }
                 out.close("end do");
                 out.line(format!("allocate({}(pbn))", tmp));
-                out.line(format!("{} = {}(1:pbn)", tmp, target));
+                if moved_element(ty).is_some() {
+                    self.move_elements(out, ty, &tmp, &target);
+                } else {
+                    out.line(format!("{} = {}(1:pbn)", tmp, target));
+                }
                 out.line(format!("call move_alloc({}, {})", tmp, target));
             }
         }

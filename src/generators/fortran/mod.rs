@@ -10,6 +10,7 @@ mod encode;
 mod expr;
 mod json;
 mod locals;
+mod moves;
 mod naming;
 mod packet;
 mod stream;
@@ -194,6 +195,7 @@ impl Backend for FortranGenerator {
             packet::size_function(&mut out, p);
             packet::packet_procedures(&mut out, module, p);
         }
+        moves::move_routines(&mut out, module);
         out.pop();
         out.line("");
         out.line(format!("end module {}", name));
