@@ -56,6 +56,13 @@ jobs:
           version=$(tshark --version | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
           echo "tshark $version"
           printf '4.4\n%s\n' "$version" | sort -V -C || { echo "tshark $version is older than 4.4"; exit 1; }
+          # Ubuntu 26.04 confines tshark with an AppArmor profile that only
+          # lets it read a few system directories, so it cannot load the
+          # generated dissectors from the workspace.
+          if sudo grep -q '^tshark ' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
+            sudo apparmor_parser -R /etc/apparmor.d/tshark
+            echo "unloaded the tshark AppArmor profile"
+          fi
 
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
