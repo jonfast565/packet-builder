@@ -65,6 +65,11 @@
     { "name": "lenient magic bytes", "packet": "MagicBytes", "hex": "89504e47 4f4b 02 0141 02 0000",
       "expect": { "note": "0000" } },
     { "name": "truncated magic", "packet": "MagicBytes", "hex": "8950",
-      "error_kind": "incomplete", "error_path": "MagicBytes.sig" }
+      "error_kind": "incomplete", "error_path": "MagicBytes.sig" },
+    {"name": "values from a set", "packet": "Picks", "hex": "0f ff a0 09", "expect": {"rate": 15, "delta": -1, "mode": 5, "loose": 9}},
+    {"name": "value outside a set", "packet": "Picks", "hex": "03 00 00 07", "error_kind": "constraint", "error_path": "Picks.rate"},
+    {"name": "negative value outside a set", "packet": "Picks", "hex": "01 fe 00 07", "error_kind": "constraint", "error_path": "Picks.delta"},
+    {"name": "bits outside a set", "packet": "Picks", "hex": "01 00 20 07", "error_kind": "constraint", "error_path": "Picks.bits"},
+    {"name": "encoding checks the set", "packet": "Picks", "hex": "01 00 00 07", "set": {"rate": 4}, "encode_error_kind": "constraint", "encode_error_path": "Picks.rate"}
   ]
 }

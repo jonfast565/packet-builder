@@ -2,7 +2,7 @@
 //! packets take (`b Body(version)`), and packets stored elsewhere
 //! (`name Foo at offset`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::context::Ctx;
 use super::packet::PacketBuilder;
@@ -19,6 +19,10 @@ use crate::ir::model::{PacketRef, Param, Step, ValueType};
 pub(super) struct Sig {
     pub params: Vec<Param>,
     pub fields: HashMap<String, ValueType>,
+    /// Those that are derived or calculated.
+    pub computed: HashSet<String>,
+    /// The packets it holds by value or through `at`.
+    pub holds: HashSet<String>,
 }
 
 pub(super) type Sigs = HashMap<String, Sig>;
@@ -51,15 +55,37 @@ pub(super) fn signatures(list: &PacketExprList, diags: &mut Vec<Diagnostic>) -> 
         for item in &p.items {
             match item {
                 PacketItem::Field(f) if f.id != "_" && f.array.is_none() && f.until.is_none() => {
-                    sig.fields.insert(f.id.clone(), field_value_type(f));
+                    if let TypeNode::Packet(n) = &f.expr {
+                        sig.holds.insert(n.clone());
+                    }
+                    if f.derive.is_some() {
+                        sig.computed.insert(f.id.clone());
+                    }
+                    // A field declared again for other versions holds the
+                    // widest of its types.
+                    let ty = field_value_type(f);
+                    let wider = |old: &ValueType| matches!((old, &ty), (ValueType::Int { width: a, .. }, ValueType::Int { width: b, .. }) if a > b);
+                    if !sig.fields.get(&f.id).is_some_and(wider) {
+                        sig.fields.insert(f.id.clone(), ty);
+                    }
                 }
+                PacketItem::Switch(sw) => sig.holds.extend(sw.arms.iter().filter_map(|a| match &a.ty {
+                    Some((TypeNode::Packet(n), ..)) => Some(n.clone()),
+                    _ => None,
+                })),
                 PacketItem::Bitfield(b) => {
                     for m in b.members.iter().filter(|m| m.name != "_") {
-                        sig.fields.insert(m.name.clone(), ValueType::Int { width: m.width, signed: m.signed });
+                        let ty = if m.boolean {
+                            ValueType::Bool
+                        } else {
+                            ValueType::Int { width: m.width, signed: m.signed }
+                        };
+                        sig.fields.insert(m.name.clone(), ty);
                     }
                 }
                 PacketItem::Calculated(c) if c.data_type.integer_info().is_some() => {
                     sig.fields.insert(c.name.clone(), value_type(&c.data_type));
+                    sig.computed.insert(c.name.clone());
                 }
                 _ => {}
             }
@@ -67,6 +93,21 @@ pub(super) fn signatures(list: &PacketExprList, diags: &mut Vec<Diagnostic>) -> 
         sigs.insert(p.name.clone(), sig);
     }
     sigs
+}
+
+/// Whether packet `from` can hold a packet `to` without an array between.
+pub(super) fn holds(sigs: &Sigs, from: &str, to: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![from];
+    while let Some(n) = stack.pop() {
+        if n == to {
+            return true;
+        }
+        if seen.insert(n) {
+            stack.extend(sigs.get(n).iter().flat_map(|s| s.holds.iter().map(String::as_str)));
+        }
+    }
+    false
 }
 
 impl<'a> Ctx<'a> {
@@ -189,7 +230,8 @@ pub(super) fn packet_order(
                 for (name, out_of_line, span) in refs(item) {
                     let Some(&j) = self.by_name.get(name) else {
                         self.diags.push(Diagnostic::new(format!("unknown type `{}`", name), span).with_note(
-                            "built-in types are uint8..uint64, int8..int64, uN/iN, float32, float64, macaddress, datetime, bytes",
+                            "built-in types are uint8..uint64, int8..int64, uN/iN, float16, float32, float64, bool, varint and other \
+                             variable-length integers, macaddress, datetime, bytes, char[n], string and cstring",
                         ));
                         continue;
                     };

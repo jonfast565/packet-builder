@@ -1,7 +1,7 @@
 use std::fmt;
 
 use ariadne::{Color, Label, Report, ReportKind, Source};
-use pest::error::{Error, ErrorVariant, InputLocation};
+use pest::error::{Error, ErrorVariant, InputLocation, LineColLocation};
 
 use crate::ast::Span;
 use crate::parser::Rule;
@@ -41,11 +41,12 @@ pub fn parse_diagnostic(e: &Error<Rule>, base: usize) -> Diagnostic {
 }
 
 fn parse_message(e: &Error<Rule>) -> String {
+    let (LineColLocation::Pos((_, column)) | LineColLocation::Span((_, column), _)) = e.line_col;
+    if e.line().chars().skip(column - 1).take(2).eq("/*".chars()) {
+        return "this comment has no closing `*/`".into();
+    }
     match &e.variant {
-        ErrorVariant::ParsingError { positives, .. } if !positives.is_empty() => {
-            let names = positives.iter().map(|r| friendly(*r)).collect::<Vec<_>>();
-            format!("expected {}", names.join(", "))
-        }
+        ErrorVariant::ParsingError { positives, .. } if !positives.is_empty() => expected(positives),
         ErrorVariant::CustomError { message } => message.clone(),
         _ => "parse error".to_string(),
     }
@@ -87,7 +88,12 @@ impl From<Error<Rule>> for CompileError {
 impl fmt::Display for CompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CompileError::Parse(e) => write!(f, "{}", e),
+            CompileError::Parse(e) => {
+                let (line, column) = match e.line_col {
+                    LineColLocation::Pos(at) | LineColLocation::Span(at, _) => at,
+                };
+                write!(f, "error: {} (line {}, column {})", parse_message(e), line, column)
+            }
             CompileError::Load(m) => write!(f, "{}", m),
             CompileError::Semantic(diags) => {
                 for (i, d) in diags.iter().enumerate() {
@@ -155,17 +161,119 @@ fn span_range(e: &Error<Rule>) -> std::ops::Range<usize> {
     }
 }
 
+/// A grammar rule as the user would write it. Operators and the parts of
+/// expressions share a name, so a message lists them once.
 fn friendly(r: Rule) -> String {
-    match r {
-        Rule::identifier => "an identifier".into(),
-        Rule::field_type | Rule::type_name => "a type".into(),
-        Rule::bit_type => "a bit type such as u3".into(),
-        Rule::expr => "an expression".into(),
-        Rule::numeric_constant => "a number".into(),
-        Rule::packet => "a packet declaration".into(),
-        Rule::rule => "a field declaration".into(),
-        Rule::bitfield_member => "a bitfield member such as `flag u1`".into(),
-        Rule::EOI => "end of input".into(),
-        other => format!("{:?}", other).replace('_', " "),
+    let token = match r {
+        Rule::lbracket | Rule::value_set => "{",
+        Rule::rbracket => "}",
+        Rule::larray => "[",
+        Rule::rarray => "]",
+        Rule::lparen => "(",
+        Rule::rparen => ")",
+        Rule::comma => ",",
+        Rule::colon => ":",
+        Rule::dot => ".",
+        Rule::dotdot => "..",
+        Rule::assign | Rule::derivation => "=",
+        Rule::fat_arrow => "=>",
+        Rule::default_arm => "_",
+        Rule::alignment | Rule::align_directive => "align",
+        Rule::window => "size",
+        Rule::version_range => "@version",
+        Rule::version_directive => "version",
+        Rule::wordsize_directive => "wordsize",
+        Rule::import_decl => "import",
+        Rule::category_tag => ":",
+        Rule::scale_clause => "scale",
+        Rule::until_clause => "until",
+        Rule::term_clause => "term",
+        Rule::at_clause => "at",
+        Rule::array_specifier => "[",
+        Rule::plus
+        | Rule::minus
+        | Rule::mult
+        | Rule::div
+        | Rule::pw
+        | Rule::modulo
+        | Rule::shl
+        | Rule::shr
+        | Rule::band
+        | Rule::bor
+        | Rule::gt
+        | Rule::gte
+        | Rule::lt
+        | Rule::lte
+        | Rule::eq
+        | Rule::neq
+        | Rule::and_kw
+        | Rule::or_kw
+        | Rule::xor_kw => return "an operator".into(),
+        Rule::expr
+        | Rule::arm_value
+        | Rule::bool_or
+        | Rule::bool_and
+        | Rule::bool_not
+        | Rule::cmp
+        | Rule::bit_or
+        | Rule::bit_xor
+        | Rule::bit_and
+        | Rule::shift
+        | Rule::sum
+        | Rule::product
+        | Rule::unary
+        | Rule::power
+        | Rule::primary
+        | Rule::not_kw
+        | Rule::bnot
+        | Rule::literal
+        | Rule::accessor
+        | Rule::inner_expr
+        | Rule::function_call
+        | Rule::guard_expression => return "an expression".into(),
+        Rule::identifier => return "a name".into(),
+        Rule::category_name => return "a category name".into(),
+        Rule::field_type | Rule::type_name | Rule::packet_ref => return "a type".into(),
+        Rule::bit_type => return "a bit type such as u3".into(),
+        Rule::text_encoding => return "a text encoding".into(),
+        Rule::endianness => return "`le` or `be`".into(),
+        Rule::bit_order => return "`msb` or `lsb`".into(),
+        Rule::constraint => return "a check (`== value`, `in lo..hi` or `in {a, b}`)".into(),
+        Rule::numeric_constant | Rule::signed_number | Rule::version_bound => return "a number".into(),
+        Rule::string => return "a string".into(),
+        Rule::bool_bit => "bool",
+        Rule::packet | Rule::packets | Rule::family_member => return "a packet declaration".into(),
+        Rule::const_decl => return "a `const` declaration".into(),
+        Rule::family_decl => return "a `switch` family".into(),
+        Rule::dissector_decl => return "a `dissector` declaration".into(),
+        Rule::rule | Rule::rule_list | Rule::declaration => return "a field declaration".into(),
+        Rule::bitfield_member => return "a bitfield member such as `flag u1`".into(),
+        Rule::switch_arm => return "an arm such as `1 => name Type`".into(),
+        Rule::const_member => return "a constant such as `name = 1`".into(),
+        Rule::EOI => return "end of input".into(),
+        // `lenient_kw` is the keyword `lenient`.
+        other => {
+            let name = format!("{:?}", other);
+            return match name.strip_suffix("_kw") {
+                Some(kw) => format!("`{}`", kw),
+                None => name.replace('_', " "),
+            };
+        }
+    };
+    format!("`{}`", token)
+}
+
+/// What could have come next, each named once.
+fn expected(rules: &[Rule]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for r in rules {
+        let name = friendly(*r);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("expected {} or {}", rest.join(", "), last),
+        _ => format!("expected {}", names.concat()),
     }
 }

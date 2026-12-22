@@ -17,6 +17,7 @@ source ──parser──▶ PacketExprList ──ir::analyze──▶ ir::Modul
 | `src/ir/wire.rs` | how fields travel on the wire: `Codec`, `Count`, `StrMode`, `Step` (re-exported from `model`). |
 | `src/ir/expr.rs` | type-checked expressions (`TExpr`). |
 | `src/ir/analysis/` | builds the model. `family.rs` runs before everything else (`family/rename.rs` rewrites references, `family/packet.rs` builds the family packet): it desugars families into ordinary packets (members `Fam_X`, constants `Fam_C`, dotted `Fam.X` references rewritten everywhere) plus the family packet `Fam` = header + `body switch <packed tags>`, whose `field = v` tags are derived from the arm held (`ExprNode::Holds` / `Stored` → `TExpr::Holds`, spelled by the `ExprLang::holds` hook; `common::union::held_arm` finds the arm). A family with `version N` is a version *domain* (`family::Domain`): `versions.rs` normalizes its packets against its own latest, `ConstTable::build_domains` gives it a table of its constants plus the file's unversioned ones, and its packets get its `versions` and a `Packet::version_scope` (None when no family has versions; 0 for file packets, k+1 for the k-th domain). `packet.rs` is a `PacketBuilder` that runs the passes in order (declare → counts → calcs → derived → lay out → finish; `packet/declare.rs` has the first three, `packet/layout.rs` the lay-out pass); `consts.rs` folds named constants into a `ConstTable` (run before packets; evaluation in `consts/fold.rs`) and checks `: Category` tags (`consts/tag.rs`); `checks.rs` turns `==`/`in`/`strict` into checks; `versions.rs` runs first (`version N`, `@range`): it resolves ranges and merges re-declarations into one derivation/check per field (`versions/normalize.rs`, one packet at a time), so later passes only see gated items, which lay out between `Step::OpenGate`/`CloseGate`; `bitfield.rs` lays out bitfield containers; `derive.rs` orders derived fields and their marks; `union.rs` lays out `switch` fields and `size n` windows; `repeat.rs` resolves `until`, `term` and text encodings; `params.rs` holds packet signatures (parameters, member types known before analysis), arguments, `at` fields and the analysis order, which lets packets contain themselves through arrays and `at`; `cursor.rs` tracks the bit offset; `typecheck.rs`, `codec.rs`, `context.rs`, `types.rs` hold the rest. |
+| `src/ir/show_expr.rs` | `Packet::show`: a `TExpr` as description-language text, with names instead of indices (`layout`, `doc`, `diff`). |
 | `src/ir/layout.rs` | the `layout` command's report. |
 | `src/ir/interp/` | the reference interpreter: decodes/encodes a `Module` directly, using `runtime/rust.rs` (included as `interp::rt`). `show.rs` renders decoded values for the `decode` command. |
 | `src/pcap.rs` | pcap/pcapng reading and pcap writing (no dependencies). |
@@ -26,7 +27,7 @@ source ──parser──▶ PacketExprList ──ir::analyze──▶ ir::Modul
 | `src/ir/views.rs` | `Module::add_views` (`generate --access`): for every member, a decode-only packet `<Packet>_<member>` whose steps skip what has a known size and read only what the skips and the member depend on. Backends need nothing special for it. `Module::elem_bits` gives the fixed size of one element of a codec. |
 | `src/ir/setters.rs` | setter views `<Packet>_<member>_set` (also `generate --access`): decode, change one member, encode gives back the input with only that member changed. Bytes the view does not interpret are kept in hidden `skipped<n>` / `rest` members; packets with a checksum use the whole packet so encoding recomputes it. |
 | `src/ir/frame.rs` | `Module::frame_length`: a packet's size from fixed-offset header fields, for TCP reassembly and stream framing. |
-| `src/tools/` | `doc` (Markdown with bit diagrams), `fuzz` (cargo-fuzz / libFuzzer harnesses), `diff` (wire compatibility); CLI glue in `src/commands.rs`. |
+| `src/tools/` | `doc` (Markdown with bit diagrams), `fuzz` (cargo-fuzz / libFuzzer harnesses), `diff` (wire compatibility: `diff.rs` compares packets, `diff/shape.rs` describes each step as text, `diff/version.rs` resolves gates so each protocol version is compared on its own; never compare `TExpr`s of two modules with `==`, their member indices differ); CLI glue in `src/commands.rs`. |
 | `runtime/` | hand-written runtime support pasted into each generated file. |
 | `src/sources.rs`, `src/imports.rs` | `SourceMap` (every file gets a base offset, so a `Span` also says which file it is in; the parser adds the base) and the loader behind `compile_file`, which follows `import`s and merges the files' packets and constants. |
 | `src/language.rs`, `src/lib.rs`, `src/main.rs` | `Language` enum, library entry points (`compile` for one source, `compile_file` with imports), CLI (argument parsing and shared helpers; each command's body is in `src/commands.rs` (`encode`, `doc`, `fuzz`, `diff`) or `src/commands/` (`generate`, `check`/`layout`, `decode`, `dissector`)). |
@@ -56,6 +57,9 @@ code between backends.
   `constant` and `category`, and it emits nothing for files without constants.
 - **Visitor** — `common::emit_expr` walks a `TExpr` and asks an `ExprLang`
   implementation for each node's spelling.
+  `last.x` and `h.x` (`TExpr::Last`, `TExpr::Nested`) carry a `NestedField`,
+  and each backend spells both with one `read_field`. Code that renumbers
+  members (`views.rs`) must handle every `TExpr` that holds a member index.
 - **Generic scope** — `common::Dialect` (boolean literals, how to name a
   member) is implemented by a zero-sized marker per language (`Rust`, `C`, ...);
   `common::Scope<'_, D>` provides `place()`, `field()`, `member()`,
@@ -66,7 +70,7 @@ code between backends.
   analysis state; each pass is one method.
 - Shared IR helpers (`Member::calc_expr`, `Member::is_calculated`,
   `Member::derived_expr`, `Packet::encode_calc_members`,
-  `Packet::depends_on_wire`, `Packet::marks`) replace repeated `match`
+  `Packet::depends_on_wire`, `Packet::marks`, `Packet::gated_members`) replace repeated `match`
   blocks; `common::union` holds the arm tests every backend's `switch` uses.
 - `common::accessors` decides which members get the extra accessors
   (`category_members` for `<field>_kind`, `scaled_members` for

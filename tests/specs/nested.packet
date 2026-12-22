@@ -1,0 +1,105 @@
+// References to fields of a nested packet (`h.length`) and of the element
+// just decoded (`last.done`). Used by tests/codegen.rs.
+
+const Kind uint8 { num = 1, raw = 2 }
+
+packet Header be {
+  type uint8 : Kind,
+  flags bitfield uint8 { ready bool, _ u3, units u4 },
+  length uint16,
+  delta int8
+}
+
+packet Units(n uint8) be {
+  units uint8[n]
+}
+
+// Lengths, conditions, selectors, windows, arguments, checks, derived and
+// calculated fields.
+packet Message be {
+  start uint8,
+  h Header,
+  data bytes[h.length],
+  again uint8,
+  extra uint8[when h.ready then 1 otherwise 0],
+  next uint8 = h.length + 1,
+  body switch h.type {
+    Kind.num => num uint16,
+    Kind.raw => list Units(h.units),
+    _ => other bytes[]
+  } size h.units,
+  calc sum int32 = h.length + h.delta,
+  calc on bool = h.ready and h.length > 1,
+  assert again == h.units,
+  assert h.delta != 7 "delta must not be 7"
+}
+
+// Every kind of number.
+packet Wide be {
+  big uint64,
+  temp float32,
+  half float16,
+  on bool,
+  small int16
+}
+
+packet Numbers be {
+  w Wide,
+  hot uint8[when w.temp > 20.5 and w.on then 1 otherwise 0],
+  calc top uint64 = w.big,
+  calc twice float64 = w.temp * 2,
+  calc sum float64 = w.half + w.small,
+  calc off bool = not w.on
+}
+
+// An offset held by a nested packet, which is itself inside another one.
+packet Pointer be {
+  off uint8
+}
+
+packet Inner be {
+  p Pointer,
+  target Pointer at p.off
+}
+
+packet Outer be {
+  tag uint8,
+  inner Inner
+}
+
+// `until` with flags of the last element, of either form.
+packet Row be {
+  v uint8,
+  bits bitfield uint8 { done bool, n u7 }
+}
+
+packet Rows be {
+  items Row[] until last.done,
+  tail uint8
+}
+
+packet Stop be {
+  id uint64,
+  stop bool
+}
+
+packet Stops be {
+  first Stop,
+  items Stop[] until last.stop or last.id == first.id,
+  tail uint8
+}
+
+// Families: in a member, and in the family's own header.
+switch Frame be {
+  header {
+    h Header,
+    tag uint8
+  }
+  body size h.length
+  otherwise other bytes[]
+
+  packet Sub when tag = 1 {
+    h Header,
+    data bytes[h.length]
+  }
+}

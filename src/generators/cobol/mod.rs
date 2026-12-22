@@ -76,6 +76,45 @@ fn paste_state(text: &str, runtime: &str) -> String {
     out
 }
 
+/// cobc cuts source lines at 512 bytes.
+const LINE: usize = 500;
+
+/// Break lines longer than [`LINE`] at a space outside literals; statements
+/// go on over line ends in free format. Comments are cut into more comments.
+fn wrap(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let mut rest = line;
+        let comment = line.trim_start().starts_with("*>");
+        while rest.len() > LINE {
+            let Some(cut) = break_at(rest, comment) else { break };
+            out.push_str(&rest[..cut]);
+            out.push_str(if comment { "\n*>" } else { "\n" });
+            rest = &rest[cut..];
+        }
+        out.push_str(rest);
+        out.push('\n');
+    }
+    out
+}
+
+/// The last space of `line` before column [`LINE`] (less room for `*>`)
+/// that is not leading and, in code, not inside a literal.
+fn break_at(line: &str, comment: bool) -> Option<usize> {
+    let mut quote = None;
+    let mut cut = None;
+    let start = line.len() - line.trim_start().len();
+    for (i, c) in line.char_indices().skip_while(|&(i, _)| i < start).take_while(|&(i, _)| i < LINE - 2) {
+        match (c, quote) {
+            (' ', None) => cut = Some(i),
+            ('"' | '\'', None) if !comment => quote = Some(c),
+            (c, Some(q)) if c == q => quote = None,
+            _ => {}
+        }
+    }
+    cut
+}
+
 impl Backend for CobolGenerator {
     fn generate(&self, module: &Module, opts: &GenOptions) -> String {
         let runtime = runtime_source(RUNTIME, module.has_versions());
@@ -96,7 +135,7 @@ impl Backend for CobolGenerator {
         for p in &module.packets {
             packet::packet_programs(&mut out, module, p, opts.zero_copy);
         }
-        paste_state(&out.buf, &runtime)
+        wrap(&paste_state(&out.buf, &runtime))
     }
 }
 

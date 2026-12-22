@@ -57,6 +57,157 @@ fn diff_finds_wire_changes() {
     assert_eq!(c, [(true, "new packet `Q`".to_string())]);
 }
 
+/// Changes to a packet that keep its fields' names and mostly their sizes:
+/// (old, new, what the report says).
+#[test]
+fn diff_finds_changes_in_how_fields_are_read() {
+    let cases = [
+        ("packet P be { n uint8, a bytes[n] }", "packet P be { n uint8, a bytes[n * 2] }", "`n * 2` of them"),
+        ("packet P { a uint8[] until last == 0 }", "packet P { a uint8[] until last == 1 }", "until `last == 1`"),
+        ("packet P { a bytes term 0xff }", "packet P { a bytes term 0x00 }", "up to 00"),
+        ("packet P { a bytes term 0xff }", "packet P { a bytes term 0xff optional }", "or the end"),
+        ("packet P { n uint8, a uint8[] size n }", "packet P { n uint8, a uint8[] size n + 1 }", "size of `a`"),
+        ("packet P { a uint8[] size 4 }", "packet P { a uint8[] size 4 exact }", "`4 exact`"),
+        (
+            "packet P { c uint32 = crc32(d), d bytes[] }",
+            "packet P { c uint32 = crc32c(d), d bytes[] }",
+            "derivation of `c` changed from `= crc32(d)` to `= crc32c(d)`",
+        ),
+        ("packet P { c uint8 = 1 }", "packet P { c uint8 = 1 lenient }", "`= 1 lenient`"),
+        (
+            "packet P { c uint8 = len(d) placeholder 0, d bytes[] }",
+            "packet P { c uint8 = len(d) placeholder 1, d bytes[] }",
+            "derivation of `c`",
+        ),
+        ("packet P { c uint32 == 1 }", "packet P { c uint32 == 2 }", "checks of `c` changed from `c == 1` to `c == 2`"),
+        ("packet P { c uint32 == 1 }", "packet P { c uint32 }", "to none"),
+        ("packet P { c uint8 in {1, 5} }", "packet P { c uint8 in {1, 6} }", "`c in {1, 6}`"),
+        (
+            "packet H { a uint8, b uint8 } packet P { h H, d bytes[h.a] }",
+            "packet H { a uint8, b uint8 } packet P { h H, d bytes[h.b] }",
+            "`h.b` of them",
+        ),
+        (
+            "packet P { k uint8, b switch k { 1..3 => a uint8, _ => n } }",
+            "packet P { k uint8, b switch k { 1..4 => a uint8, _ => n } }",
+            "[1, 2, 3, 4] instead of [1, 2, 3]",
+        ),
+        ("packet P { c uint8 in 1..9 }", "packet P { c uint8 in 1..5 }", "`c >= 1 and c <= 5`"),
+        ("packet P { m bytes[2] == \"AB\" }", "packet P { m bytes[2] == \"AC\" }", "x\"4143\""),
+        ("packet P { s string(uint8) latin1 }", "packet P { s string(uint8) utf16le }", "text encoding of `s`"),
+        (
+            "packet P { a uint8, b uint8, u switch a { 1 => x uint8, _ => y } }",
+            "packet P { a uint8, b uint8, u switch b { 1 => x uint8, _ => y } }",
+            "picked by `b`",
+        ),
+        (
+            "packet P { a uint8, u switch a { 1 => x uint8 } }",
+            "packet P { a uint8, u switch a { 1 => x int8 } }",
+            "arm `x` changed from 1 byte to 1 byte signed",
+        ),
+        (
+            "packet P { a uint8, u switch a { 1 => x uint8 } }",
+            "packet P { a uint8, u switch a { 2 => x uint8 } }",
+            "arm `x` is now picked by [2] instead of [1]",
+        ),
+        (
+            "packet E { x uint8 } packet P { a uint8, e E at a }",
+            "packet E { x uint8 } packet P { a uint8, e E at a + 4 }",
+            "at `a + 4`",
+        ),
+        ("packet P { a uint8 }", "packet P { a int8 }", "from 1 byte to 1 byte signed"),
+        ("packet P { a uint8 }", "packet P { a bool }", "1 byte bool"),
+        ("packet P { a uint8 scale 0.1 }", "packet P { a uint8 scale 0.2 }", "scale of `a`"),
+        (
+            "packet Q(x uint8) { a bytes[x] } packet P { a uint8, b uint8, q Q(a) }",
+            "packet Q(x uint8) { a bytes[x] } packet P { a uint8, b uint8, q Q(b) }",
+            "to packet Q(b)",
+        ),
+        (
+            "packet Q(x uint8) { a bytes[x] }",
+            "packet Q(x uint16) { a bytes[x] }",
+            "parameters changed from (u8) to (u16)",
+        ),
+        ("packet P { a uint8, assert a < 3 }", "packet P { a uint8, assert a < 5 }", "`assert a < 5` was added"),
+        ("packet P { a uint8[4], b uint8 }", "packet P { a uint8[5], b uint8 }", "`5` of them"),
+        (
+            "packet P { n uint8, calc m uint8 = n * 2, a bytes[m] }",
+            "packet P { n uint8, calc m uint8 = n * 3, a bytes[m] }",
+            "`m` is now calculated as",
+        ),
+        ("version 2 packet P { a uint8, @2 b uint8 }", "version 3 packet P { a uint8, @3 b uint8 }", "(version 2)"),
+        ("version 2 packet P { a uint8 }", "version 1 packet P { a uint8 }", "version 2 was removed"),
+        (
+            "const K uint8 { a = 1 } packet P { k uint8 : K strict }",
+            "const K uint8 { a = 1, b = 2 } packet P { k uint8 : K strict }",
+            "checks of `k`",
+        ),
+    ];
+    for (old, new, says) in cases {
+        for text in [old, new] {
+            assert!(changes(text, text).is_empty(), "{} differs from itself", text);
+        }
+        let c = changes(old, new);
+        assert!(c.iter().any(|(ok, m)| !ok && m.contains(says)), "{} -> {}: {:?}", old, new, c);
+    }
+}
+
+#[test]
+fn diff_accepts_compatible_changes() {
+    let same = [
+        // The name of a parameter, a calculated field nothing reads, notes
+        // and relaxed checks are not on the wire.
+        ("packet Q(x uint8) { a bytes[x] }", "packet Q(n uint8) { a bytes[n] }"),
+        ("packet P { a uint8 }", "packet P { a uint8, calc b uint8 = a + 1 }"),
+        ("packet P { a uint8 == 1 lenient }", "packet P { a uint8 == 2 lenient }"),
+        ("packet P { a uint8, b bytes[(a + 1) * 2] }", "packet P { a uint8, b bytes[((a + 1)) * 2] }"),
+    ];
+    // The same set of values, however it is written.
+    let set = |values: &str| format!("packet P {{ a uint8 in {} }}", values);
+    let arm = |values: &str| format!("packet P {{ k uint8, b switch k {{ {} => a uint8, _ => n }} }}", values);
+    for (old, new) in
+        [(set("{5, 1}"), set("{1, 5, 1}")), (set("{3, 1, 2}"), set("1..3")), (arm("1..3"), arm("3, 1, 2"))]
+    {
+        assert_eq!(changes(&old, &new), [], "{} -> {}", old, new);
+    }
+    for (old, new) in same {
+        assert_eq!(changes(old, new), [], "{} -> {}", old, new);
+    }
+    // A new latest version leaves the earlier ones alone.
+    let base = |latest: u32, extra: &str| {
+        format!(
+            "version {} const M uint8 = 1 {} packet P {{ ver uint8 = version, m uint8 == M, k uint8, \
+             body switch k {{ 1 => a uint8, @2.. 2 => b uint16, _ => c bytes[] }} }}",
+            latest, extra
+        )
+    };
+    let c = changes(&base(2, ""), &base(3, "@3 const M uint8 = 7"));
+    assert_eq!(c, [(true, "new version 3".to_string())]);
+    // A new member of a family changes its tags' derivation, not the wire.
+    let family = |more: &str| {
+        format!("switch F be {{ version 2 header {{ t uint8 }} packet A when t = 1 {{ x uint8 }} {} }}", more)
+    };
+    let c = changes(&family(""), &family("@2.. packet B when t = 2 { y uint8 }"));
+    assert!(!c.is_empty() && c.iter().all(|(ok, _)| *ok), "{:?}", c);
+}
+
+#[test]
+fn every_description_is_the_same_as_itself() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut checked = 0;
+    for dir in ["examples", "examples/net", "tests/specs"] {
+        for entry in fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "packet") {
+                let m = packet_builder::compile_file(&path).unwrap();
+                assert_eq!(diff::diff(&m, &m), [], "{}", path.display());
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 10);
+}
+
 #[test]
 fn diff_command_fails_on_incompatible_changes() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("diff");

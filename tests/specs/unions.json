@@ -246,6 +246,12 @@
         },
         "after": 7
       }
-    }
+    },
+    {"name": "start of an arm's range", "packet": "Ranges", "hex": "fd 01 07", "expect": {"tag": -3, "body": {"kind": "low", "value": 7}, "sign": {"kind": "minus", "value": null}}},
+    {"name": "end of an arm's range", "packet": "Ranges", "hex": "00 05 07 08", "expect": {"body": {"kind": "low", "value": 7}, "sign": {"kind": "plus", "value": 8}}},
+    {"name": "value next to a range", "packet": "Ranges", "hex": "fc 09 07", "expect": {"body": {"kind": "low", "value": 7}, "sign": {"kind": "far", "value": null}}},
+    {"name": "wide range", "packet": "Ranges", "hex": "7f ff abcd 01", "expect": {"body": {"kind": "vendor", "value": "abcd"}}},
+    {"name": "value between ranges", "packet": "Ranges", "hex": "00 06 07 08", "error_kind": "invalid", "error_path": "Ranges.body"},
+    {"name": "selector outside the held arm's range", "packet": "Ranges", "hex": "ff 02 07", "set": {"kind": 6}, "encode_error_kind": "mismatch", "encode_error_path": "Ranges.body"}
   ]
 }

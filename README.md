@@ -153,7 +153,8 @@ compiled module directly (`Value::from_json` builds a value from JSON).
 
 A file contains one or more packets. A packet has an optional default byte
 order (`le` or `be`; little-endian if omitted) and a comma-separated list of
-fields. `//` starts a comment.
+fields. `//` starts a comment that runs to the end of the line, and `/* ... */`
+encloses one (they do not nest).
 
 ### Types
 
@@ -329,6 +330,7 @@ Without any `align`, nothing is padded and fields follow each other exactly
 |--------|---------|
 | `x uint16[4]` | fixed count |
 | `x uint16[count]`, `x bytes[length - 10]` | count from any integer expression over earlier fields |
+| `h Header, x bytes[h.length]` | the same, with a field of a nested packet (see Expressions) |
 | `x Tlv[]`, `x bytes[]`, `x bytes` | repeat until the input ends (last field only); a trailing partial element is an error |
 | `x Opt[flag]` | an optional field: a count of 0 or 1 taken from a flag |
 | `x Opt[] until last.kind == 0` | repeat until a condition on the element just decoded holds (the element is kept), or the input or window ends |
@@ -414,7 +416,9 @@ packet Message be {
 ```
 
 * The selector is any integer expression over earlier fields
-  (`family << 16 | subtype`); arm values are constant expressions.
+  (`family << 16 | subtype`); arm values are constant expressions. `lo..hi`
+  stands for every value from `lo` to `hi` (`1..5, 9 => low uint8`); an arm
+  lists at most 256 values.
 * Arms hold a packet, an integer, bytes, or nothing; put lists and strings
   in a packet. Without a `_` arm, a value no arm lists is an `invalid` error.
 * An arm may run to the end of the input (or of the union's window), like
@@ -830,6 +834,25 @@ UDP expect.
   computes the value otherwise, so decoded packets re-encode byte for byte.
   The placeholder is a constant that fits the field.
 
+**Pseudo-headers.** TCP and UDP checksums also cover fields of the IP header.
+Pass their sum as a parameter and add it in ones' complement arithmetic:
+
+```
+packet Udp(pseudo uint32) be {      // the sum of the pseudo-header's 16-bit words, without the length
+  source_port uint16,
+  destination_port uint16,
+  length uint16 = sizeof(self),
+  checksum uint16 = 65534 - (65535 - internet(self) + pseudo + sizeof(self) - 1) % 65535 placeholder 0,
+  payload bytes[length - 8]
+}
+```
+
+`placeholder 0` accepts datagrams sent without a checksum. It also means that
+a packet whose `checksum` is left at 0 is sent without one: set it to any
+other value to have it computed, or drop the placeholder. A packet with
+parameters has no `try_decode` or `frame_len`, which is why
+`examples/net/ip.packet` leaves these checksums as plain fields.
+
 ### Imports
 
 A file can use the packets and constants of other files:
@@ -955,6 +978,7 @@ packet Flap be {
   start uint8 == FLAP_START,        // a magic value
   channel uint8 : Channel strict,   // one of the category's values
   ttl uint8 in 1..64,               // an inclusive range of constants
+  rate uint8 in {1, 2, 5},          // one of a few constants
   version uint8 == 2 lenient,       // documented, but not enforced
   flags bitfield uint8 { mode u3 in 0..5, _ u5 },
   length uint16,
@@ -966,8 +990,8 @@ packet Flap be {
 * `== value` declares a magic value. Members with one start out holding
   it (struct defaults in Rust, Python, C#, Zig, Swift; member initializers in C++; `P_init()` in C; `NewP()` in
   Go; the constructor in Pascal; field initializers in TypeScript; `P.new()` in Lua; field initializers in Java; component defaults in Fortran; record defaults in Ada), so building a packet only takes the fields that vary.
-* `in lo..hi` and `== value` take constant expressions that must fit the
-  field. Checks apply to single integer fields and bitfield members.
+* `in lo..hi`, `in {a, b}` and `== value` take constant expressions that must
+  fit the field. Checks apply to single integer fields and bitfield members.
 * **Magic sequences.** A byte buffer (`bytes[n]`, `uint8[n]`) can be
   checked against a byte string: `x"89 50 4e 47"` in hex (spaces are
   ignored) or `"RIFF"` for the UTF-8 bytes of a text (JSON escapes such as
@@ -998,6 +1022,7 @@ packet Flap be {
 * named constants `FLAP_START`, `Channel.snac`
 * field references `x`, array elements `x[i]`, `sumof x`, `productof x`,
   `len(x)` (and, in derived fields, `sizeof`, `offsetof` and checksums)
+* fields of an earlier nested packet: `h.length` (see below)
 * arithmetic `+ - * / % ^` (power), unary `-`
 * bitwise `&`, `|`, `xor`, `~`, shifts `<<` `>>`
 * comparisons `== != <> < <= > >=` (not chained), `and`, `or`, `not`
@@ -1016,6 +1041,30 @@ An out-of-range array index gives 0. If any operand is a float the operation
 is done in `float64`, and comparisons yield 1 or 0; `%`, shifts and bitwise
 operators need integers. Every backend implements exactly these semantics,
 and the test suite checks that they agree.
+
+`h.length` reads a field of a nested packet decoded earlier, wherever an
+expression can read an earlier field:
+
+```
+packet Header be { kind uint8, length uint16 }
+
+packet Message be {
+  h Header,
+  data bytes[h.length],
+  body switch h.kind { 1 => id uint32, _ => raw bytes[] },
+}
+```
+
+* The field must be a single stored number, `bool` or bitfield member, one
+  level down. Fields the nested packet derives or calculates cannot be read,
+  because their value is not known yet when the outer packet is encoded;
+  nor can fields of arrays, of `at` fields, of union arms, or of a packet
+  that can hold the outer packet again.
+* Encoding uses the value held in `h`, so set it before encoding: data of
+  another length is a `mismatch` error.
+* A category with the same name as the field wins (`Kind.num`).
+* A packet whose size depends on a nested field has no frame length
+  (`frame_len`); `try_decode` works.
 
 ## Generated API
 
@@ -1297,10 +1346,22 @@ Limits:
   programs, which also build with `-DPB_FUZZ_MAIN` to replay saved inputs).
   For every packet, a value decoded from any bytes, once encoded, must
   decode again and encode to the same bytes.
-* `diff old.packet new.packet` lists what changed on the wire. Removed,
-  added, moved or resized fields, a changed type or byte order, changed
-  constant or category values and removed union arms are incompatible (exit
-  status 1); new packets, union arms and category members are compatible.
+* `diff old.packet new.packet` lists what changed on the wire, and exits with
+  status 1 if any change is incompatible: one that makes old and new peers
+  disagree about bytes, about which values are valid, or about what they
+  mean.
+  * Incompatible: removed, added, moved or resized fields; a changed type,
+    byte order, sign, length, terminator, window, offset, selector, argument
+    or text encoding; a changed derivation, `scale`, check or `assert`
+    (tightened or relaxed); changed constant or category values; removed or
+    changed union arms; removed protocol versions.
+  * Compatible: new packets, union arms, category members and protocol
+    versions. A new member of a category some field uses with `strict` also
+    changes that field's check, which is incompatible.
+  * Not reported: `lenient` checks, notes, parameter names, and calculated
+    fields that nothing on the wire depends on.
+  * Files with protocol versions are compared version by version, for the
+    versions both have.
 
 ### Errors
 
@@ -1339,7 +1400,7 @@ Named constants are exported with their declared type:
 | language | `const FLAP_START uint8 = 0x2a` | `Channel.snac` |
 |----------|--------------------------------|----------------|
 | C | `FLAP_START` (`#define`) | `CHANNEL_SNAC` |
-| Rust | `FLAP_START: u8` | `Channel::SNAC` |
+| Rust | `FLAP_START: u8` | `Channel::Snac` |
 | Go | `FlapStart uint8` | `ChannelSnac` |
 | Python | `FLAP_START` | `Channel.SNAC` |
 | C# | `Constants.FlapStart` | `Channel.Snac` |

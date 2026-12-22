@@ -16,7 +16,8 @@ use super::naming::{Cobol, calc_local, call, cob_literal, elem_kind, mark_local,
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Mode, Out, Scope, emit_expr};
 use crate::ir::{
-    AggOp, ArithOp, Arm, Checksum, CmpOp, Func, LogicOp, Module, Packet, PacketRef, TExpr, Ty, UnaryOp, ValueType,
+    AggOp, ArithOp, Arm, Checksum, CmpOp, Func, LogicOp, Module, NestedField, Packet, PacketRef, TExpr, Ty, UnaryOp,
+    ValueType,
 };
 
 pub struct Ev<'a> {
@@ -79,6 +80,25 @@ impl<'a> Ev<'a> {
         self.emit(format!(
             "MOVE {} TO PB-FX\nMOVE {} TO PB-FY\nMOVE {} TO PB-OP\nCALL \"PB-FOP\"\nMOVE PB-FZ TO {}",
             a, b, op, t
+        ));
+        t
+    }
+
+    /// Number `field` of the record at `address`.
+    fn record_field(&self, address: &str, field: &NestedField, ty: Ty) -> String {
+        let p = self.module.packets.iter().find(|p| p.name == field.packet).expect("packet exists");
+        let i = p.members.iter().position(|m| m.name == field.name).expect("field exists");
+        let ptr = self.locals.var("PL-LPTR", "USAGE POINTER");
+        let (group, val) = match p.members[i].ty {
+            ValueType::Bool => ("LK-BY", "LK-BY"),
+            ValueType::Float { width: 32 } => ("LK-F4G", "LK-F4"),
+            ValueType::Float { .. } => ("LK-F8G", "LK-F8"),
+            _ => ("LK-I8G", "LK-I8"),
+        };
+        let t = self.temp(ty);
+        self.emit(format!(
+            "SET {ptr} TO {address}\nSET {ptr} UP BY {off}\nSET ADDRESS OF {group} TO {ptr}\nMOVE {val} TO {t}",
+            off = member_offset(self.module, p, i)
         ));
         t
     }
@@ -217,24 +237,15 @@ impl ExprLang for Ev<'_> {
         }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let Some((packet, f)) = field else {
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        let Some(field) = field else {
             return if ty == Ty::Float { "PL-LASTF".into() } else { "PL-LASTI".into() };
         };
-        let p = self.module.packets.iter().find(|p| p.name == packet).expect("element packet exists");
-        let i = p.members.iter().position(|m| m.name == f).expect("element field exists");
-        let ptr = self.locals.var("PL-LPTR", "USAGE POINTER");
-        let (group, val) = match p.members[i].ty {
-            ValueType::Float { width: 32 } => ("LK-F4G", "LK-F4"),
-            ValueType::Float { .. } => ("LK-F8G", "LK-F8"),
-            _ => ("LK-I8G", "LK-I8"),
-        };
-        let t = self.temp(ty);
-        self.emit(format!(
-            "SET {ptr} TO PL-LASTP\nSET {ptr} UP BY {off}\nSET ADDRESS OF {group} TO {ptr}\nMOVE {val} TO {t}",
-            off = member_offset(self.module, p, i)
-        ));
-        t
+        self.record_field("PL-LASTP", field, ty)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        self.record_field(&format!("ADDRESS OF {}", self.field(member)), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

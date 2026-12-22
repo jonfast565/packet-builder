@@ -8,7 +8,7 @@
 
 use super::dialect::{Dialect, Scope};
 use super::expr::{ExprLang, Mode};
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Ty, UnaryOp, ValueType};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType};
 
 const KEYWORDS: &[&str] = &[
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "global", "goto", "if", "in", "local",
@@ -63,13 +63,9 @@ fn is_u64(ty: &ValueType) -> bool {
 }
 
 impl<D: LuaDialect> Scope<'_, D> {
-    /// `v`, a value of member `member`'s element type, as a float.
-    fn float_of(&self, v: String, member: usize) -> String {
-        if D::EXACT_U64 && is_u64(&self.member(member).ty) {
-            format!("pb_u2f({})", v)
-        } else {
-            format!("({} + 0.0)", v)
-        }
+    /// `v`, a value of type `ty`, as a float.
+    fn float_of(&self, v: String, ty: &ValueType) -> String {
+        if D::EXACT_U64 && is_u64(ty) { format!("pb_u2f({})", v) } else { format!("({} + 0.0)", v) }
     }
 
     /// The reader (`r`) while decoding, the writer (`w`) while encoding.
@@ -101,12 +97,12 @@ impl<D: LuaDialect> ExprLang for Scope<'_, D> {
 
     fn member_ref(&self, member: usize, ty: Ty) -> String {
         let place = self.place(member);
-        if ty == Ty::Float { self.float_of(place, member) } else { place }
+        if ty == Ty::Float { self.float_of(place, &self.member(member).ty) } else { place }
     }
 
     fn index(&self, member: usize, index: String, ty: Ty) -> String {
         let v = format!("pb_at({}, {})", self.place(member), index);
-        if ty == Ty::Float { self.float_of(v, member) } else { v }
+        if ty == Ty::Float { self.float_of(v, &self.member(member).ty) } else { v }
     }
 
     fn aggregate(&self, member: usize, op: AggOp, ty: Ty) -> String {
@@ -197,12 +193,17 @@ impl<D: LuaDialect> ExprLang for Scope<'_, D> {
         }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
         let v = match field {
-            Some((_, f)) => format!("pb_last{}", index(f)),
+            Some(f) => format!("pb_last{}", index(&f.name)),
             None => "pb_last".into(),
         };
         if ty == Ty::Float { format!("({} + 0.0)", v) } else { v }
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        let place = format!("{}{}", self.place(member), index(&field.name));
+        if ty == Ty::Float { self.float_of(place, &field.ty) } else { place }
     }
 
     fn param(&self, index: usize) -> String {

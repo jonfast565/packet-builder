@@ -14,7 +14,9 @@
 use std::collections::HashSet;
 
 use super::expr::{ArithOp, TExpr, Ty};
-use super::model::{Assertion, Codec, Count, Member, MemberKind, Module, Packet, Param, Step, ValueType};
+use super::model::{
+    Assertion, Check, CheckKind, Codec, Count, Member, MemberKind, Module, Packet, Param, Step, ValueType,
+};
 
 impl Module {
     /// Add a view for every member of every packet. Fails if a view's name
@@ -240,6 +242,7 @@ pub(super) fn view(module: &Module, p: &Packet, m: usize, keep_parts: bool) -> O
             | TExpr::Index { member, .. }
             | TExpr::Aggregate { member, .. }
             | TExpr::Len { member }
+            | TExpr::Nested { member, .. }
             | TExpr::Stored { member } => *member = map[*member],
             _ => {}
         })
@@ -342,8 +345,12 @@ pub(super) fn view(module: &Module, p: &Packet, m: usize, keep_parts: bool) -> O
         .iter()
         .map(|&old| {
             let mut member = p.members[old].clone();
-            member.checks.clear();
-            member.lenient = false;
+            // Checks go, but a member some versions do not have keeps the
+            // magic value it defaults to there, unchecked.
+            let magic = |c: &Check| matches!(c.kind, CheckKind::Equals(_) | CheckKind::Bytes(_));
+            member.checks.retain(|c| member.present.is_some() && magic(c));
+            member.checks.iter_mut().for_each(|c| remap(&mut c.cond));
+            member.lenient = !member.checks.is_empty();
             member.kind = match member.kind {
                 // The version member stays derived: decoding adopts its value
                 // as the version, encoding writes the writer's.
@@ -447,8 +454,11 @@ fn element_view(module: &Module, name: &str, v: &Packet) -> Option<Packet> {
     let index = TExpr::Param { index: e.params.len() };
     e.params.push(Param { name: INDEX_PARAM.into(), ty: ValueType::Int { width: 32, signed: false } });
     e.members[target].array = None;
+    // One element does not default to a magic sequence.
+    e.members[target].checks.clear();
+    e.members[target].lenient = false;
     let before = e.members.len();
-    let mut before_member = member.clone();
+    let mut before_member = Member { checks: Vec::new(), lenient: false, ..member.clone() };
     before_member.name = format!("{}_before", name);
     before_member.array = Some(Count::Expr(index.clone()));
     let mut uses_before = false;

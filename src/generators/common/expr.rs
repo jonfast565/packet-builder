@@ -1,7 +1,7 @@
 //! Expression emission: [`emit_expr`] walks a [`TExpr`] and asks an
 //! [`ExprLang`] for the target-language spelling of each node (Visitor).
 
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Mark, TExpr, Ty, UnaryOp};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Mark, NestedField, TExpr, Ty, UnaryOp};
 
 /// Whether an expression is evaluated while decoding (every member lives in
 /// the target struct) or while encoding (calculated members are locals).
@@ -39,8 +39,11 @@ pub trait ExprLang {
     fn call(&self, func: Func, args: Vec<String>, ty: Ty) -> String;
     fn convert(&self, e: String, from: Ty, to: Ty) -> String;
     /// In an `until` condition: the element just read (`pb_last`), or its
-    /// field (element packet name, field name).
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String;
+    /// field, when the elements are packets.
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String;
+    /// Field `field` of member `member`, a nested packet, like
+    /// `member_ref`. Never one a language stores out of line.
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String;
     /// Parameter `index` of the packet (named by `Scope::param_var`), as i64.
     fn param(&self, index: usize) -> String;
     /// Element count of an array member, or the byte length of a string, as i64.
@@ -108,7 +111,8 @@ pub fn emit_expr<L: ExprLang + ?Sized>(l: &L, e: &TExpr) -> String {
         TExpr::Version => l.version(),
         TExpr::Stored { member } => l.stored(*member),
         TExpr::Holds { member, arm } => l.holds(*member, arm),
-        TExpr::Last { field, ty } => l.last(field.as_ref().map(|(p, f)| (p.as_str(), f.as_str())), *ty),
+        TExpr::Last { field, ty } => l.last(field.as_ref(), *ty),
+        TExpr::Nested { member, field, ty } => l.nested(*member, field, *ty),
         TExpr::Size { from, to } => l.size(&mark_var(*from), &mark_var(*to)),
         TExpr::Checksum { algo, from, to, hole } => {
             let hole = hole.map(|(a, b)| (mark_var(a), mark_var(b)));

@@ -131,6 +131,9 @@ pub fn emit_packet(out: &mut Out, module: &Module, p: &Packet, zero_copy: bool) 
     out.line("");
 
     out.open(format!("func pbDecode{}(pbR *PbReader{}) (p {}) {{", name, decl, name));
+    if p.starts_from_defaults() {
+        out.line(format!("p = *New{}()", name));
+    }
     out.line(format!("pbR.Enter(\"{}\")", name));
     if let Some(scope) = p.version_scope {
         out.line(format!("pbScope := pbR.EnterScope({})", scope));

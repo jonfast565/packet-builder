@@ -5,7 +5,7 @@
 use super::naming::{Ada, calc_var, ident, param_var, type_name};
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{Dialect, ExprLang, Mode, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType, storage_for};
 
 /// Where an expression reads `member`: calculated and derived members are
 /// the `Pbc_` locals while encoding (see `Scope::place`).
@@ -35,6 +35,16 @@ pub fn float_literal(v: f64) -> String {
     let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
     let mantissa = if mantissa.contains('.') { mantissa.to_string() } else { format!("{}.0", mantissa) };
     format!("IEEE_Float_64'({}E{})", mantissa, exp)
+}
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("Pb_F ({})", place),
+        Ty::Int => format!("Pb_I ({})", place),
+    }
 }
 
 impl ExprLang for Scope<'_, Ada> {
@@ -167,12 +177,15 @@ impl ExprLang for Scope<'_, Ada> {
         format!("Pb_U2I (Pb_Checksum ({}, {}, {}, {}, {}, {}))", rw(self), algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let conv = if ty == Ty::Float { "Pb_F" } else { "Pb_I" };
-        match field {
-            Some((packet, f)) => format!("{} ({}.{})", conv, last_var(Some(packet), ty), ident(f)),
-            None => last_var(None, ty),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field(&last_var(Some(&field.packet), ty), field, ty);
         }
+        last_var(None, ty)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&place(self, member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

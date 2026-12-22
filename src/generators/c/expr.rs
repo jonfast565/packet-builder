@@ -3,12 +3,22 @@
 use super::naming::{C, helper_suffix, len_ident, scalar_type};
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{Dialect, ExprLang, Mode, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, NestedField, Ty, UnaryOp, ValueType, storage_for};
 
 impl Scope<'_, C> {
     /// The element count of array member `member`.
     fn len_field(&self, member: usize) -> String {
         format!("p->{}", len_ident(self.packet, self.member(member)))
+    }
+}
+
+/// Number `field` of the packet reached by `value` (`p->h.`, `pb_last->`), as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}{}", value, super::naming::ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("((double){})", place),
+        Ty::Int => format!("((int64_t){})", place),
     }
 }
 
@@ -142,12 +152,16 @@ impl ExprLang for Scope<'_, C> {
         format!("((int64_t){}({}, {}, {}, {}, {}, {}))", f, rw, algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let t = if ty == Ty::Float { "double" } else { "int64_t" };
-        match field {
-            Some((_, f)) => format!("(({})pb_last->{})", t, super::naming::ident(f)),
-            None => format!("(({})*pb_last)", t),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pb_last->", field, ty);
         }
+        let t = if ty == Ty::Float { "double" } else { "int64_t" };
+        format!("(({})*pb_last)", t)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&format!("{}.", self.place(member)), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

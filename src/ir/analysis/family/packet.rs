@@ -2,7 +2,7 @@
 //! tagged members.
 
 use super::{BODY, mangle};
-use crate::ast::{ArmExpr, ExprNode, FamilyDecl, PacketExpr, PacketItem, SwitchExpr, TypeNode};
+use crate::ast::{ArmExpr, ArmValue, ExprNode, FamilyDecl, PacketExpr, PacketItem, SwitchExpr, TypeNode};
 use crate::errors::Diagnostic;
 
 /// `ServerReady` → `server_ready`.
@@ -152,7 +152,7 @@ pub(super) fn family_packet(f: &FamilyDecl, mut header: PacketExpr, diags: &mut 
         arms.push(ArmExpr {
             versions: m.versions,
             by_version: Vec::new(),
-            values: Some(combos.into_iter().map(|c| pack(c, true)).collect()),
+            values: Some(combos.into_iter().map(|c| ArmValue { lo: pack(c, true), hi: None }).collect()),
             name: snake_case(&m.packet.name),
             ty: Some((TypeNode::Packet(mangle(fam, &m.packet.name)), None, None)),
             args: Vec::new(),

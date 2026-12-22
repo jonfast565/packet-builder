@@ -50,3 +50,12 @@ packet MagicBytes be {
   m uint8,
   note bytes[m] == x"ff" lenient
 }
+
+/* `in {a, b}`: one of a few constants, on fields and bitfield members.
+   Block comments may span lines. */
+packet Picks be {
+  rate uint8 in {1, 2, MAGIC & 0xf},
+  delta int8 in {-1, 0, 1},
+  bits bitfield uint8 { mode u3 in {0, 5}, /* padding */ _ u5 },
+  loose uint8 in {7} lenient
+}

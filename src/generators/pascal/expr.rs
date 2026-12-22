@@ -5,7 +5,17 @@
 use super::naming::{Pascal, ident, scalar_type};
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Mode, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType, storage_for};
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("({})", place),
+        Ty::Int => format!("Int64({})", place),
+    }
+}
 
 impl ExprLang for Scope<'_, Pascal> {
     fn int_lit(&self, v: i64) -> String {
@@ -132,12 +142,15 @@ impl ExprLang for Scope<'_, Pascal> {
         format!("Int64({}.Checksum({}, {}, {}, {}, {}))", rw, algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        match (field, ty) {
-            (Some((packet, f)), Ty::Float) => format!("({}.{})", last_var(Some(packet), ty), ident(f)),
-            (Some((packet, f)), _) => format!("Int64({}.{})", last_var(Some(packet), ty), ident(f)),
-            (None, _) => last_var(None, ty),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field(&last_var(Some(&field.packet), ty), field, ty);
         }
+        last_var(None, ty)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

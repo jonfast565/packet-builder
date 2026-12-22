@@ -3,7 +3,17 @@
 use super::naming::{Zig, scalar_type};
 use crate::generators::common::Mode;
 use crate::generators::common::{ExprLang, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, LogicOp, Ty, UnaryOp, ValueType};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType};
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, super::naming::ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("pbF64({})", place),
+        Ty::Int => format!("pbI64({})", place),
+    }
+}
 
 impl ExprLang for Scope<'_, Zig> {
     fn int_lit(&self, v: i64) -> String {
@@ -119,17 +129,21 @@ impl ExprLang for Scope<'_, Zig> {
         format!("@as(i64, @bitCast({}.checksum({}, {}, {}, {}, {})))", rw, algo.id(), from, to, hf, ht)
     }
 
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
+    }
+
     fn param(&self, index: usize) -> String {
         format!("pbI64({})", self.param_var(index))
     }
 
     /// The element just appended to `pb_l` by a repeat-until loop.
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let f = if ty == Ty::Float { "pbF64" } else { "pbI64" };
-        match field {
-            Some((_, name)) => format!("{}(pb_l.items[pb_l.items.len - 1].{})", f, super::naming::ident(name)),
-            None => format!("{}(pb_l.items[pb_l.items.len - 1])", f),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pb_l.items[pb_l.items.len - 1]", field, ty);
         }
+        let f = if ty == Ty::Float { "pbF64" } else { "pbI64" };
+        format!("{}(pb_l.items[pb_l.items.len - 1])", f)
     }
 
     fn convert(&self, e: String, from: Ty, to: Ty) -> String {

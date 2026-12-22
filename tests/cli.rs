@@ -89,6 +89,25 @@ fn layout_shows_padding() {
 }
 
 #[test]
+fn layout_shows_length_expressions() {
+    let dir = out_dir("layout_lengths");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p.packet");
+    std::fs::write(
+        &file,
+        "packet Q(n uint8) { x bytes[n] }\n\
+         packet P { n uint8, a bytes[(n - 2) * 4], q Q(n + 1), \
+         w bytes[] size n & 0xf, e uint8[] until last == 0 or last > n }",
+    )
+    .unwrap();
+    let out = bin().args(["layout", file.to_str().unwrap()]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for part in ["bytes[(n - 2) * 4]", "Q(n + 1)", "padding to n & 15 bytes", "bytes[] until last == 0 or last > n"] {
+        assert!(text.contains(part), "no {:?} in:\n{}", part, text);
+    }
+}
+
+#[test]
 fn languages_lists_targets() {
     let out = bin().arg("languages").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);

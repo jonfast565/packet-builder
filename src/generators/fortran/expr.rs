@@ -6,7 +6,7 @@
 use super::naming::{Fortran, component, int_kind, real_kind};
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Mode, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Ty, UnaryOp, ValueType};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType};
 
 impl Scope<'_, Fortran> {
     /// The reader or writer expressions run against.
@@ -23,6 +23,16 @@ pub fn int64(v: i64) -> String {
         format!("(-{}_int64)", -v)
     } else {
         format!("{}_int64", v)
+    }
+}
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}%{}", value, component(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("real({}, real64)", place),
+        Ty::Int => format!("int({}, int64)", place),
     }
 }
 
@@ -164,12 +174,15 @@ impl ExprLang for Scope<'_, Fortran> {
         format!("{}({}, {}, {}, {}, {}, {})", f, self.stream(), algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        match (field, ty) {
-            (Some((packet, f)), Ty::Float) => format!("real({}%{}, real64)", last_var(Some(packet), ty), component(f)),
-            (Some((packet, f)), _) => format!("int({}%{}, int64)", last_var(Some(packet), ty), component(f)),
-            (None, _) => last_var(None, ty),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field(&last_var(Some(&field.packet), ty), field, ty);
         }
+        last_var(None, ty)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

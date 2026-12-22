@@ -7,9 +7,9 @@ use super::expr::parse_string_constant;
 use super::types::{to_endianness, type_from_name};
 use super::{Rule, int_literal, span_of, version_range};
 use crate::ast::{
-    ArmExpr, ArrayLength, AssertExpr, AtExpr, BitOrder, BitfieldExpr, BitfieldMember, CalculatedField, Constraint,
-    Endianness, ExprNode, FieldRules, OverrideExpr, PacketExpr, PacketItem, ParamExpr, Scale, Span, SwitchExpr,
-    TextEncoding, TypeExpr, TypeNode, WindowExpr,
+    ArmExpr, ArmValue, ArrayLength, AssertExpr, AtExpr, BitOrder, BitfieldExpr, BitfieldMember, CalculatedField,
+    Constraint, Endianness, ExprNode, FieldRules, OverrideExpr, PacketExpr, PacketItem, ParamExpr, Scale, Span,
+    SwitchExpr, TextEncoding, TypeExpr, TypeNode, WindowExpr,
 };
 
 pub(super) fn parse_alignment(pair: Pair<Rule>) -> u64 {
@@ -51,11 +51,21 @@ fn category_tag(pair: Pair<Rule>, rules: &mut FieldRules) -> Option<(String, Spa
     name
 }
 
-/// `== value` or `in lo..hi`.
+/// `== value`, `in lo..hi` or `in {a, b}`.
 fn constraint(pair: Pair<Rule>) -> Option<Constraint> {
     let range = pair.clone().into_inner().any(|p| p.as_rule() == Rule::in_kw);
+    if let Some(set) = pair.clone().into_inner().find(|p| p.as_rule() == Rule::value_set) {
+        let values = set.into_inner().filter(|p| p.as_rule() == Rule::expr).map(parse_expr);
+        return Some(Constraint::OneOf(values.collect()));
+    }
     let mut exprs = pair.into_inner().filter(|p| p.as_rule() == Rule::expr).map(parse_expr);
     if range { Some(Constraint::Range(exprs.next()?, exprs.next()?)) } else { Some(Constraint::Equals(exprs.next()?)) }
+}
+
+/// `1` or `1..5` before an arm's `=>`.
+fn arm_value(pair: Pair<Rule>) -> Option<ArmValue> {
+    let mut exprs = pair.into_inner().filter(|p| p.as_rule() == Rule::expr).map(parse_expr);
+    Some(ArmValue { lo: exprs.next()?, hi: exprs.next() })
 }
 
 /// Builds the parse tree's packets; type names depend on the file's word size.
@@ -303,8 +313,8 @@ impl TreeBuilder {
                         match x.as_rule() {
                             Rule::version_range => arm.versions = Some(version_range(x)),
                             Rule::arm_values => {
-                                arm.values =
-                                    Some(x.into_inner().filter(|v| v.as_rule() == Rule::expr).map(parse_expr).collect())
+                                let values = x.into_inner().filter(|v| v.as_rule() == Rule::arm_value);
+                                arm.values = Some(values.filter_map(arm_value).collect())
                             }
                             Rule::identifier => arm.name = x.as_str().to_string(),
                             Rule::field_type => {

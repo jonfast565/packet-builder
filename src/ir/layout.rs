@@ -1,11 +1,22 @@
 //! Field-by-field layout report (the `layout` command).
 
-use super::model::{CheckKind, Codec, Count, Member, Module, Packet, Step, StrMode, TextEncoding, ValueType};
+use super::model::{
+    CheckKind, Codec, Count, Member, Module, Packet, PacketRef, Step, StrMode, TextEncoding, ValueType,
+};
 
 /// ` term 0x0d 0x0a optional`
 fn term_suffix(term: &[u8], optional: bool) -> String {
     let t: Vec<String> = term.iter().map(|b| format!("0x{:02x}", b)).collect();
     format!(" term {}{}", t.join(" "), if optional { " optional" } else { "" })
+}
+
+/// `(version, length - 4)`; nothing without arguments.
+fn arguments(packet: &Packet, r: &PacketRef) -> String {
+    if r.args.is_empty() {
+        return String::new();
+    }
+    let args: Vec<String> = r.args.iter().map(|a| packet.show(a)).collect();
+    format!("({})", args.join(", "))
 }
 
 /// `u8` becomes `u8 : Channel strict == 0x2a lenient` with the member's
@@ -28,6 +39,10 @@ fn with_category(kind: String, member: Option<&Member>) -> String {
             CheckKind::Equals(v) if *v >= 10 => out.push_str(&format!(" == 0x{:x}", v)),
             CheckKind::Equals(v) => out.push_str(&format!(" == {}", v)),
             CheckKind::Range(lo, hi) => out.push_str(&format!(" in {}..{}", lo, hi)),
+            CheckKind::OneOf(vals) => {
+                let vals: Vec<String> = vals.iter().map(|v| v.to_string()).collect();
+                out.push_str(&format!(" in {{{}}}", vals.join(", ")));
+            }
             CheckKind::Bytes(b) => {
                 out.push_str(" == x\"");
                 for x in b {
@@ -121,10 +136,11 @@ impl Module {
                         offset_bits: offset,
                         size_bits: bits,
                         name: "(window)".into(),
-                        kind: if *exact {
-                            "the next field fills exactly".into()
-                        } else {
-                            "the next field, then padding".into()
+                        kind: match (size.const_int(), exact) {
+                            (Some(_), true) => "the next field fills exactly".into(),
+                            (Some(_), false) => "the next field, then padding".into(),
+                            (None, true) => format!("the next field fills exactly {} bytes", packet.show(size)),
+                            (None, false) => format!("the next field, then padding to {} bytes", packet.show(size)),
                         },
                         nested: false,
                     });
@@ -148,13 +164,18 @@ impl Module {
                     });
                     offset = None;
                 }
-                Step::At { member, target, root, .. } => {
-                    let args = if target.args.is_empty() { "" } else { "(...)" };
+                Step::At { member, target, offset, root } => {
                     rows.push(LayoutRow {
                         offset_bits: None,
                         size_bits: None,
                         name: packet.members[*member].name.clone(),
-                        kind: format!("{}{} at {}offset ...", target.name, args, if *root { "root " } else { "" }),
+                        kind: format!(
+                            "{}{} at {}{}",
+                            target.name,
+                            arguments(packet, target),
+                            if *root { "root " } else { "" },
+                            packet.show(offset)
+                        ),
                         nested: window.is_some(),
                     });
                 }
@@ -183,10 +204,10 @@ impl Module {
                         None => (elem, String::new()),
                         Some(Count::Expr(e)) => match e.const_int() {
                             Some(n) if n >= 0 => (elem.map(|b| b * n as u64), format!("[{}]", n)),
-                            _ => (None, "[n]".into()),
+                            _ => (None, format!("[{}]", packet.show(e))),
                         },
                         Some(Count::Remaining) => (None, "[]".into()),
-                        Some(Count::Until(_)) => (None, "[] until ...".into()),
+                        Some(Count::Until(e)) => (None, format!("[] until {}", packet.show(e))),
                         Some(Count::Terminated { term, optional }) => (None, term_suffix(term, *optional)),
                     };
                     let kind = match (ty, codec) {
@@ -210,7 +231,7 @@ impl Module {
                         (ValueType::Bool, _) => "bool".into(),
                         (ValueType::Mac, _) => format!("macaddress{}", suffix),
                         (ValueType::Packet(n), Codec::Packet(r)) if !r.args.is_empty() => {
-                            format!("{}(...){}", n, suffix)
+                            format!("{}{}{}", n, arguments(packet, r), suffix)
                         }
                         (ValueType::Packet(n), _) => format!("{}{}", n, suffix),
                         (ValueType::Str, _) => "string".into(),

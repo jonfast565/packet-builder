@@ -60,3 +60,16 @@ packet Framed be {
   inner Rest size len,
   after uint8
 }
+
+// Arms picked by ranges of values, mixed with single ones.
+const FIRST_VENDOR uint8 = 0x80
+packet Ranges be {
+  tag int8,
+  kind uint8,
+  body switch kind {
+    0 => none,
+    1..5, 9 => low uint8,
+    FIRST_VENDOR..FIRST_VENDOR + 0x7f => vendor bytes[2]
+  },
+  sign switch tag { -3..-1 => minus, 0..127 => plus uint8, _ => far }
+}

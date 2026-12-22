@@ -192,6 +192,23 @@ impl Packet {
         out
     }
 
+    /// Members that some protocol versions do not have. Decoding one of
+    /// those versions leaves them at their default (`== value` included).
+    pub fn gated_members(&self) -> impl Iterator<Item = &Member> {
+        self.members.iter().filter(|m| m.present.is_some())
+    }
+
+    /// True if decoding must start from the packet's defaults, not zeros:
+    /// a gated member has a default that is not zero (or is a packet, which
+    /// may hold one).
+    pub fn starts_from_defaults(&self) -> bool {
+        self.gated_members().any(|m| {
+            m.magic().is_some()
+                || m.magic_bytes().is_some()
+                || (m.array.is_none() && matches!(m.ty, ValueType::Packet(_)))
+        })
+    }
+
     /// True if decoding or encoding needs the packet's start position
     /// (`pb_start`): for alignment, or for a mark.
     pub fn needs_start(&self, encoding: bool) -> bool {

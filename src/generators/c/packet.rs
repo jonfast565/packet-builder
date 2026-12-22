@@ -264,7 +264,11 @@ pub fn emit_implementation(out: &mut Out, p: &Packet, zero_copy: bool) {
     out.open(format!("int {}_decode_from({} *p, pb_reader *pb_r{}) {{", name, name, decl));
     out.line("int pb_rc = PB_OK;");
     out.line("uint64_t pb_u = 0;");
-    out.line("memset(p, 0, sizeof *p);");
+    if p.starts_from_defaults() {
+        out.line(format!("{}_init(p);", name));
+    } else {
+        out.line("memset(p, 0, sizeof *p);");
+    }
     out.line(format!("PB_TRY(pb_enter(&pb_r->tr, \"{}\"));", name));
     if let Some(scope) = p.version_scope {
         out.line(format!("int pb_scope = pb_enter_scope(&pb_r->tr, {});", scope));

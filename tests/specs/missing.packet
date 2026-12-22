@@ -1,0 +1,21 @@
+// Defaults of fields a protocol version does not have, with the views of
+// `generate --access`. Used by tests/codegen.rs.
+version 2
+
+// Fields a version does not have keep their default, `==` values included.
+packet Mark be {
+  sig uint8 == 5,
+  n int8,
+}
+
+packet Missing be {
+  ver uint8 = version,
+  @2.. sig uint8 == 7,
+  @2.. raw bytes[2] == "OK",
+  @2.. mark Mark,
+  calc a uint8 = sig,
+  calc b uint8 = mark.sig,
+  calc c int8 = mark.n,
+  size uint8,
+  data bytes[size + mark.n],
+}

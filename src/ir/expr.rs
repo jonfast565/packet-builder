@@ -1,5 +1,7 @@
 //! Typed expressions: the result of type-checking an `ExprNode`.
 
+use super::model::ValueType;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     Int,
@@ -305,9 +307,17 @@ pub enum TExpr {
         to: Mark,
     },
     /// In an `until` condition: the element just read, or its field `field`
-    /// (packet name, member name) when the elements are packets.
+    /// when the elements are packets.
     Last {
-        field: Option<(String, String)>,
+        field: Option<NestedField>,
+        ty: Ty,
+    },
+    /// `h.length`: a number `field` of member `member`, a nested packet
+    /// decoded in place. Never a derived or calculated one, whose stored
+    /// value may be stale while encoding.
+    Nested {
+        member: usize,
+        field: NestedField,
         ty: Ty,
     },
     /// `remaining`: whole bytes left before the end of the enclosing window
@@ -343,6 +353,15 @@ pub enum TExpr {
     },
 }
 
+/// The field a [`TExpr::Nested`] or [`TExpr::Last`] reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NestedField {
+    /// The packet that declares it.
+    pub packet: String,
+    pub name: String,
+    pub ty: ValueType,
+}
+
 impl TExpr {
     pub fn ty(&self) -> Ty {
         match self {
@@ -362,7 +381,8 @@ impl TExpr {
             | TExpr::Guard { ty, .. }
             | TExpr::Call { ty, .. }
             | TExpr::Unary { ty, .. }
-            | TExpr::Last { ty, .. } => *ty,
+            | TExpr::Last { ty, .. }
+            | TExpr::Nested { ty, .. } => *ty,
             TExpr::Cmp { .. } | TExpr::Logic { .. } | TExpr::Holds { .. } => Ty::Bool,
             TExpr::Convert { to, .. } => *to,
         }
@@ -383,6 +403,7 @@ impl TExpr {
             TExpr::Ref { member, .. }
             | TExpr::Aggregate { member, .. }
             | TExpr::Len { member }
+            | TExpr::Nested { member, .. }
             | TExpr::Holds { member, .. } => out.push(*member),
             TExpr::Index { member, index, .. } => {
                 out.push(*member);

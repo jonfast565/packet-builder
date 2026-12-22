@@ -5,10 +5,20 @@ use super::naming::{Java, field_name, scalar_type};
 use crate::generators::common::Mode;
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, NestedField, Ty, UnaryOp, ValueType, storage_for};
 
 fn num(ty: Ty) -> &'static str {
     if ty == Ty::Float { "double" } else { "long" }
+}
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, field_name(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("((double){})", place),
+        Ty::Int => format!("((long){})", place),
+    }
 }
 
 impl ExprLang for Scope<'_, Java> {
@@ -128,11 +138,15 @@ impl ExprLang for Scope<'_, Java> {
         format!("{}.checksum({}, {}, {}, {}, {})", rw, algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        match field {
-            Some((_, f)) => format!("(({})pbLast.{})", num(ty), field_name(f)),
-            None => format!("(({})pbLast)", num(ty)),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pbLast", field, ty);
         }
+        format!("(({})pbLast)", num(ty))
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

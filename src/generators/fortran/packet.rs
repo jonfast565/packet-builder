@@ -5,7 +5,7 @@
 use super::decode::{Decoder, R_FAILED};
 use super::encode::{Encoder, W_FAILED};
 use super::locals::{Locals, body};
-use super::naming::{arm_component, arm_tag, member_decl, raw_string, scalar_type, type_name};
+use super::naming::{arm_component, arm_tag, init_name, member_decl, raw_string, scalar_type, type_name};
 use super::stream::set_version;
 use crate::generators::common::{Out, StepEmitter, member_category, param_var};
 use crate::ir::{Module, Packet, Step, Union, ValueType};
@@ -175,6 +175,10 @@ pub fn packet_procedures(out: &mut Out, module: &Module, p: &Packet) {
     locals.var("pb_r", "type(pb_reader), intent(inout)");
     declare_params(&locals, p);
     let mut b = body();
+    // Byte sequences some versions do not have keep their magic values.
+    if p.gated_members().any(|m| m.magic_bytes().is_some()) {
+        b.line(format!("call {}(pbv)", init_name(&p.name)));
+    }
     b.line(format!("call pb_enter(pb_r, {})", raw_string(&p.name)));
     b.line(R_FAILED);
     if let Some(scope) = p.version_scope {

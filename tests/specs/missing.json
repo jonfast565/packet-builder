@@ -1,0 +1,13 @@
+{
+  "spec": "missing.packet",
+  "access": true,
+  "cases": [
+    {"name": "v1: missing fields keep their defaults", "packet": "Missing", "hex": "01 01 aa", "expect": {"sig": 7, "raw": "4f4b", "a": 7, "b": 5, "c": 0, "data": "aa"}},
+    {"name": "v2: they are read", "packet": "Missing", "hex": "02 07 4f4b 05 01 01 aabb", "expect": {"a": 7, "b": 5, "c": 1, "data": "aabb"}},
+    {"name": "v1 view of a sum of a missing field", "packet": "Missing_a", "hex": "01 01 aa", "encoded": "01", "expect": {"sig": 7, "a": 7}},
+    {"name": "v1 view of a missing field", "packet": "Missing_raw", "hex": "01 01 aa", "encoded": "01", "expect": {"raw": "4f4b"}},
+    {"name": "v1 view through a missing packet", "packet": "Missing_b", "hex": "01 01 aa", "encoded": "01", "expect": {"b": 5}},
+    {"name": "v1 view of data sized by a missing packet", "packet": "Missing_data", "hex": "01 01 aa", "encoded": "0101aa", "expect": {"data": "aa"}},
+    {"name": "v2 view does not check", "packet": "Missing_a", "hex": "02 08 4f4b 05 01 01 aabb", "encoded": "020800000000", "expect": {"sig": 8, "a": 8}}
+  ]
+}

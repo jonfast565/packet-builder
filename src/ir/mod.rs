@@ -10,6 +10,7 @@
 //!   type-checks expressions and decides when each calculated field can be
 //!   evaluated while decoding.
 //! - [`layout`] — the field-by-field layout report.
+//! - `show_expr` — expressions as description text (`Packet::show`), for reports.
 //! - [`frame`] — a packet's size from its header (stream framing).
 //! - [`views`] — per-member views for random access (`generate --access`).
 //! - [`interp`] — a reference interpreter that decodes and encodes with a
@@ -22,6 +23,7 @@ pub mod interp;
 pub mod layout;
 pub mod model;
 pub mod setters;
+mod show_expr;
 mod subset;
 pub mod views;
 pub mod wire;

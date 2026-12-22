@@ -120,3 +120,32 @@ switch Sess be {
   packet Hello when op = Op.hello { n uint8 }
   @2.. packet Motd when op = 2 { text uint8, @3 more uint8 }
 }
+
+// Value sets and arm ranges whose bounds change between versions.
+packet Pick be {
+  ver uint8 = version,
+  m uint8 in {1, MAGIC},
+  body switch m {
+    0x10..MAGIC => magic uint8,
+    @2.. 1..2 => low uint16,
+    _ => other bytes[]
+  }
+}
+
+// Fields of a nested packet that change between versions, and a nested
+// packet that exists in some versions only (its fields are 0 without it).
+packet Lead be {
+  n uint8,
+  @3 n uint16,
+  @2.. more uint8,
+}
+
+packet Led be {
+  ver uint8 = version,
+  lead Lead,
+  data bytes[lead.n],
+  more bytes[lead.more],
+  @2.. opt Lead,
+  rest bytes[opt.n],
+  calc total uint16 = lead.n + opt.n,
+}

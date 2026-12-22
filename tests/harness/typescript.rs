@@ -138,6 +138,8 @@ impl Target for TypeScriptTarget {
         if which("deno").is_some() {
             fs::write(dir.join("deno.json"), "{\"compilerOptions\":{\"strict\":true}}\n").unwrap();
             run(Command::new("deno").current_dir(dir).args(["check", "--quiet", "main.ts"]), "deno check")?;
+        } else if std::env::var("PB_REQUIRE_ALL").is_ok() {
+            return Err("deno is required to type-check TypeScript (PB_REQUIRE_ALL is set)".into());
         }
         run(Command::new("node").current_dir(dir).arg("main.ts"), "node harness")
     }

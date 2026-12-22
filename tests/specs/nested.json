@@ -1,0 +1,25 @@
+{
+  "spec": "nested.packet",
+  "access": true,
+  "cases": [
+    {"name": "number body", "packet": "Message", "hex": "55 01 82 0003 fe aabbcc 02 09 04 1234", "expect": {"h": {"type": 1, "ready": true, "units": 2, "length": 3, "delta": -2}, "data": "aabbcc", "again": 2, "extra": "09", "next": 4, "body": {"kind": "num", "value": 4660}, "sum": 1, "on": true}},
+    {"name": "body with an argument, not ready", "packet": "Message", "hex": "55 02 03 0001 05 aa 03 02 010203", "expect": {"extra": "", "body": {"kind": "list", "value": {"units": "010203"}}, "sum": 6, "on": false}},
+    {"name": "other body, no data", "packet": "Message", "hex": "55 09 81 0000 00 01 07 01 ff", "expect": {"data": "", "body": {"kind": "other", "value": "ff"}, "sum": 0, "on": false}},
+    {"name": "data shorter than the header says", "packet": "Message", "hex": "55 01 82 0009 fe aabbcc", "error_kind": "incomplete", "error_path": "Message.data"},
+    {"name": "check against a nested field", "packet": "Message", "hex": "55 01 82 0003 fe aabbcc 03 09 04 1234", "error_kind": "constraint", "error_path": "Message"},
+    {"name": "derived from a nested field", "packet": "Message", "hex": "55 01 82 0003 fe aabbcc 02 09 05 1234", "error_kind": "mismatch", "error_path": "Message.next"},
+    {"name": "assertion on a nested field", "packet": "Message", "hex": "55 01 82 0003 07 aabbcc 02 09 04 1234", "error_kind": "constraint", "error_path": "Message"},
+    {"name": "encoding data the header does not agree with", "packet": "Message", "hex": "55 01 82 0003 fe aabbcc 02 09 04 1234", "set": {"h.length": 2}, "encode_error_kind": "mismatch", "encode_error_path": "Message.data"},
+    {"name": "floats and flags", "packet": "Numbers", "hex": "ffffffffffffffff 41ac0000 3e00 01 fffe 05", "expect": {"hot": "05", "top": 18446744073709551615, "twice": 43.0, "sum": -0.5, "off": false}},
+    {"name": "not hot", "packet": "Numbers", "hex": "0000000000000001 41a00000 3e00 01 0002", "expect": {"hot": "", "top": 1, "twice": 40.0, "sum": 3.5, "off": false}},
+    {"name": "hot but off", "packet": "Numbers", "hex": "0000000000000001 41ac0000 3e00 00 0002", "expect": {"hot": "", "off": true}},
+    {"name": "offset from a nested packet", "packet": "Outer", "hex": "07 02 00 2a", "expect": {"inner": {"p": {"off": 2}, "target": {"off": 42}}}},
+    {"name": "until a bitfield flag", "packet": "Rows", "hex": "01 01 02 02 03 83 09", "expect": {"items": [{"v": 1, "done": false, "n": 1}, {"v": 2, "done": false, "n": 2}, {"v": 3, "done": true, "n": 3}], "tail": 9}},
+    {"name": "until a bool field", "packet": "Stops", "hex": "ffffffffffffffff 00 0000000000000001 00 0000000000000002 01 09", "expect": {"items": [{"id": 1, "stop": false}, {"id": 2, "stop": true}], "tail": 9}},
+    {"name": "until the first id comes back", "packet": "Stops", "hex": "ffffffffffffffff 00 0000000000000001 00 ffffffffffffffff 00 09", "expect": {"items": [{"id": 1, "stop": false}, {"id": 18446744073709551615, "stop": false}], "tail": 9}},
+    {"name": "nested header in a family", "packet": "Frame", "hex": "01 00 0007 00 01 02 00 0002 00 aabb", "expect": {"tag": 1, "h": {"length": 7}, "body": {"kind": "Sub", "value": {"h": {"length": 2}, "data": "aabb"}}}},
+    {"name": "family, unknown tag", "packet": "Frame", "hex": "01 00 0001 00 05 aa", "expect": {"body": {"kind": "other", "value": "aa"}}},
+    {"name": "view of the data", "packet": "Message_data", "hex": "55 01 82 0003 fe aabbcc 02 09 04 1234", "expect": {"data": "aabbcc"}, "encoded": "0001820003feaabbcc"},
+    {"name": "view past nested lengths", "packet": "Message_next", "hex": "55 01 82 0003 fe aabbcc 02 09 04 1234", "expect": {"next": 4}, "encoded": "0001820003fe000000000004"}
+  ]
+}

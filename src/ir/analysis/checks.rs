@@ -1,4 +1,4 @@
-//! Validation written on fields: `== value`, `in lo..hi`, `: Category strict`
+//! Validation written on fields: `== value`, `in lo..hi`, `in {a, b}`, `: Category strict`
 //! and `lenient`.
 
 use super::context::Ctx;
@@ -219,6 +219,33 @@ impl Ctx<'_> {
                         message: format!("`{}` must be {}", name, shown(v)),
                     });
                 }
+            }
+            Constraint::OneOf(list) => {
+                // Each value, in the versions it has it.
+                let mut values = Vec::new();
+                let mut cond: Option<TExpr> = None;
+                for (v, w) in list.iter().flat_map(|e| self.constant_runs(e, name, span)) {
+                    let held = cmp(CmpOp::Eq, idx, v);
+                    let held = match w {
+                        Some(w) => TExpr::Logic { op: LogicOp::And, a: Box::new(w), b: Box::new(held) },
+                        None => held,
+                    };
+                    cond = Some(match cond {
+                        Some(c) => TExpr::Logic { op: LogicOp::Or, a: Box::new(c), b: Box::new(held) },
+                        None => held,
+                    });
+                    if !values.contains(&v) {
+                        values.push(v);
+                    }
+                }
+                // Without values, `constant_runs` reported why.
+                let Some(cond) = cond else { return };
+                let list: Vec<String> = values.iter().map(|v| shown(*v)).collect();
+                checks.push(Check {
+                    kind: CheckKind::OneOf(values),
+                    cond: guard(cond, &when),
+                    message: format!("`{}` must be one of {}", name, list.join(", ")),
+                });
             }
             Constraint::Range(lo, hi) => {
                 let (los, his) = (self.constant_runs(lo, name, span), self.constant_runs(hi, name, span));

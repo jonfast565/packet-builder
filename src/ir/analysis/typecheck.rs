@@ -4,7 +4,9 @@ use super::context::Ctx;
 use super::types::field_value_type;
 use crate::ast::{ExprNode, FieldRange, PacketItem, Span};
 use crate::errors::Diagnostic;
-use crate::ir::expr::{AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Mark, TExpr, Ty, UnaryOp, coerce, numeric_join};
+use crate::ir::expr::{
+    AggOp, ArithOp, Checksum, CmpOp, Func, LogicOp, Mark, NestedField, TExpr, Ty, UnaryOp, coerce, numeric_join,
+};
 use crate::ir::model::ValueType;
 
 impl<'a> Ctx<'a> {
@@ -68,7 +70,8 @@ impl<'a> Ctx<'a> {
                 let mty =
                     sig.fields.get(field).ok_or_else(|| format!("`{}` has no single-valued field `{}`", n, field))?;
                 let ty = self.scalar_ty(mty, field)?;
-                TExpr::Last { field: Some((n.clone(), field.clone())), ty }
+                let of = NestedField { packet: n.clone(), name: field.clone(), ty: mty.clone() };
+                TExpr::Last { field: Some(of), ty }
             }
             ValueReference(name, None) if name == super::versions::BUILTIN => TExpr::Version,
             // `version` is the protocol version, unless a field or parameter
@@ -86,6 +89,12 @@ impl<'a> Ctx<'a> {
             }
             ValueReference(name, None) if !self.names.contains_key(name) && self.consts.single(name).is_some() => {
                 self.consts.value_expr(self.consts.single(name).expect("checked"))
+            }
+            // A field of a nested packet; a category of that name wins.
+            QualifiedReference(group, name)
+                if self.consts.category(group).is_none() && self.names.contains_key(group) =>
+            {
+                self.nested_field(group, name)?
             }
             QualifiedReference(group, name) => self.consts.value_expr(self.consts.member(group, name)?),
             Holds(name, arm) => {
@@ -230,6 +239,35 @@ impl<'a> Ctx<'a> {
                 TExpr::Logic { op, a: Box::new(a), b: Box::new(b) }
             }
         })
+    }
+
+    /// `h.length`: a number in nested packet `h`, which is decoded in place
+    /// before the expression is evaluated.
+    fn nested_field(&self, name: &str, field: &str) -> Result<TExpr, String> {
+        let member = self.lookup(name)?;
+        let ValueType::Packet(packet) = &self.members[member].ty else {
+            return Err(format!("`{}` is not a nested packet, so `{}.{}` means nothing", name, name, field));
+        };
+        if self.is_array(member) {
+            return Err(format!("`{}` is an array; `{}.{}` needs a single nested packet", name, name, field));
+        }
+        let elsewhere = |it: &PacketItem| matches!(it, PacketItem::Field(f) if f.id == name && f.at.is_some());
+        if self.packet.items.iter().any(elsewhere) {
+            return Err(format!("`{}` is stored elsewhere (`at`), so `{}.{}` cannot be used", name, name, field));
+        }
+        if super::params::holds(self.sigs, packet, &self.packet.name) {
+            return Err(format!("`{}` can hold this packet again, so `{}.{}` cannot be used", name, name, field));
+        }
+        let sig = self.sigs.get(packet).ok_or_else(|| format!("unknown packet `{}`", packet))?;
+        let ty = sig.fields.get(field).ok_or_else(|| format!("`{}` has no single-valued field `{}`", packet, field))?;
+        if sig.computed.contains(field) {
+            return Err(format!(
+                "`{}.{}` is derived or calculated, so its value is not known yet when `{}` is encoded",
+                packet, field, self.packet.name
+            ));
+        }
+        let of = NestedField { packet: packet.clone(), name: field.to_string(), ty: ty.clone() };
+        Ok(TExpr::Nested { member, ty: self.scalar_ty(ty, field)?, field: of })
     }
 
     /// `len(x)`, `sizeof(...)`, `offsetof(f)` and checksums.

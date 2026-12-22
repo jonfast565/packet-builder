@@ -4,7 +4,17 @@ use super::naming::{CSharp, scalar_type};
 use crate::generators::common::Mode;
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, NestedField, Ty, UnaryOp, ValueType, storage_for};
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, super::naming::prop_name(&field.packet, &field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("((double){})", place),
+        Ty::Int => format!("((long){})", place),
+    }
+}
 
 impl ExprLang for Scope<'_, CSharp> {
     fn int_lit(&self, v: i64) -> String {
@@ -119,12 +129,16 @@ impl ExprLang for Scope<'_, CSharp> {
         format!("unchecked((long){}.Checksum({}, {}, {}, {}, {}))", rw, algo.id(), from, to, hf, ht)
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let t = if ty == Ty::Float { "double" } else { "long" };
-        match field {
-            Some((packet, f)) => format!("(({})pbLast.{})", t, super::naming::prop_name(packet, f)),
-            None => format!("(({})pbLast)", t),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pbLast", field, ty);
         }
+        let t = if ty == Ty::Float { "double" } else { "long" };
+        format!("(({})pbLast)", t)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

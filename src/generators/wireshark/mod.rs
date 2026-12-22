@@ -11,9 +11,10 @@ mod dissect;
 mod fields;
 mod naming;
 
+use crate::generators::common::lua::byte_string;
 use crate::generators::common::{Mode, Out, Scope, StepEmitter, mask, param_var, string_literal};
 use crate::ir::frame::FrameLength;
-use crate::ir::{Codec, Dissector, Module, Packet, ValueType};
+use crate::ir::{Codec, Dissector, Member, Module, Packet, ValueType};
 use dissect::Dissector as Emitter;
 use naming::{WsLua, dissect_fn};
 
@@ -40,7 +41,7 @@ pub fn generate(module: &Module, dissectors: &[Dissector], package: &str) -> Str
     out.line("local D = {}");
     for p in &module.packets {
         out.line("");
-        emit_packet(&mut out, p);
+        emit_packet(&mut out, module, p);
     }
     out.line("");
     out.line("-- ---- protocols ----------------------------------------------------------------");
@@ -98,14 +99,46 @@ pub fn generate(module: &Module, dissectors: &[Dissector], package: &str) -> Str
     out.buf
 }
 
+/// The table a packet's values start in: the defaults of the members some
+/// versions do not have, which expressions may still read.
+fn absent_defaults(module: &Module, p: &Packet) -> String {
+    table(p.gated_members().filter_map(|m| Some((m, default_value(module, m)?))))
+}
+
+fn table<'a>(entries: impl Iterator<Item = (&'a Member, String)>) -> String {
+    let entries: Vec<String> = entries.map(|(m, v)| format!("[{}] = {}", string_literal(&m.name), v)).collect();
+    if entries.is_empty() { "{}".into() } else { format!("{{ {} }}", entries.join(", ")) }
+}
+
+/// The default of `m`; None for a union, which expressions cannot read.
+fn default_value(module: &Module, m: &Member) -> Option<String> {
+    Some(match (&m.array, &m.ty) {
+        (Some(_), ty) if ty.is_byte() => byte_string(m.magic_bytes().unwrap_or_default()),
+        (Some(_), _) => "{}".into(),
+        (None, ValueType::Int { .. }) => m.magic().unwrap_or(0).to_string(),
+        (None, ValueType::Float { .. }) => "0.0".into(),
+        (None, ValueType::Bool) => "false".into(),
+        (None, ValueType::Str | ValueType::Mac) => "\"\"".into(),
+        (None, ValueType::Packet(n)) => {
+            // Expressions read plain numbers of a nested packet only.
+            let of = module.packets.iter().find(|p| &p.name == n)?;
+            let plain = |m: &&Member| {
+                m.array.is_none() && matches!(m.ty, ValueType::Int { .. } | ValueType::Float { .. } | ValueType::Bool)
+            };
+            table(of.members.iter().filter(plain).filter_map(|m| Some((m, default_value(module, m)?))))
+        }
+        (None, ValueType::Union(_)) => return None,
+    })
+}
+
 /// `function D.Name(c, tree, label, params...)`: dissect one packet at the
 /// reader's position, under a subtree labelled `label` (into `tree` itself
 /// when nil); returns its values.
-fn emit_packet(out: &mut Out, p: &Packet) {
+fn emit_packet(out: &mut Out, module: &Module, p: &Packet) {
     let params: String = p.params.iter().map(|x| format!(", {}", param_var(&x.name))).collect();
     out.open(format!("function {}(c, tree, label{})", dissect_fn(&p.name), params));
     out.line("local r = c.r");
-    out.line("local p = {}");
+    out.line(format!("local p = {}", absent_defaults(module, p)));
     out.line("local pb_start = r.pos");
     out.line("local pb_s, pb_v, pb_c, pb_sel, pb_n, pb_j, pb_t, pb_a, pb_last");
     out.line("local t = tree");

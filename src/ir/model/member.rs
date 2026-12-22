@@ -50,6 +50,8 @@ pub enum CheckKind {
     Equals(i64),
     /// `in lo..hi`, inclusive.
     Range(i64, i64),
+    /// `in {a, b}`: one of these values.
+    OneOf(Vec<i64>),
     /// `: Category strict`: one of the category's values.
     InCategory(String),
     /// `== x"..."` or `== "text"` on a byte buffer: a magic byte sequence;

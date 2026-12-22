@@ -91,10 +91,15 @@ fn expect_packet(
         let field = format!("pbtest.{}.{}", p.name.to_ascii_lowercase(), name.to_ascii_lowercase());
         // A member that exists in some versions only is not in the tree of
         // a frame of another version (where it keeps its default).
-        if member.present.is_some() && !fields.contains_key(&field) && (v == &Value::from(0) || v == &Value::from("")) {
+        let bytes = member.array.is_some() && member.ty.is_byte();
+        let default = match member.magic_bytes() {
+            Some(b) => Value::from(b.iter().map(|x| format!("{:02x}", x)).collect::<String>()),
+            None if bytes || member.ty == ValueType::Str => Value::from(""),
+            None => Value::from(member.magic().unwrap_or(0)),
+        };
+        if member.present.is_some() && !fields.contains_key(&field) && v == &default {
             continue;
         }
-        let bytes = member.array.is_some() && member.ty.is_byte();
         match (&member.ty, v) {
             (ValueType::Packet(n), Value::Object(o)) => expect_packet(m, harness::packet(m, n), o, fields, errors),
             (ValueType::Packet(n), Value::Array(items)) => {

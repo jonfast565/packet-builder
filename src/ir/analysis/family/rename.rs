@@ -135,6 +135,7 @@ impl Renamer<'_> {
                 self.expr(a, span);
                 self.expr(b, span);
             }
+            Constraint::OneOf(list) => list.iter_mut().for_each(|e| self.expr(e, span)),
             Constraint::Versioned(list) => {
                 for (e, c) in list {
                     self.expr(e, span);
@@ -152,11 +153,10 @@ impl Renamer<'_> {
 
     pub(super) fn arm(&mut self, arm: &mut ArmExpr) {
         let span = arm.span;
-        for v in arm.values.iter_mut().flatten() {
-            self.expr(v, span);
-        }
-        for (_, _, vs) in &mut arm.by_version {
-            vs.iter_mut().for_each(|v| self.expr(v, span));
+        let by_version = arm.by_version.iter_mut().flat_map(|(_, _, vs)| vs);
+        for v in arm.values.iter_mut().flatten().chain(by_version) {
+            self.expr(&mut v.lo, span);
+            v.hi.iter_mut().for_each(|hi| self.expr(hi, span));
         }
         if let Some((t, a, _)) = &mut arm.ty {
             self.ty(t, span);

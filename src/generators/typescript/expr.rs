@@ -3,7 +3,7 @@
 
 use super::naming::{TypeScript, ident, is_big, zero};
 use crate::generators::common::{ExprLang, Mode, Scope, cmp_symbol};
-use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, Ty, UnaryOp, ValueType};
+use crate::ir::{AggOp, ArithOp, Checksum, CmpOp, Func, NestedField, Ty, UnaryOp, ValueType};
 
 /// A stored value of type `ty` as an i64 `bigint`.
 pub fn to_i64(v: String, ty: &ValueType) -> String {
@@ -30,7 +30,7 @@ fn view(v: String, ty: &ValueType, as_ty: Ty) -> String {
 pub fn store_value(expr: String, ty: &ValueType) -> String {
     match ty {
         ValueType::Int { width, signed } if is_big(ty) => {
-            format!("BigInt.as{}IntN({}, {})", if *signed { "" } else { "U" }, width, expr)
+            format!("BigInt.as{}N({}, {})", if *signed { "Int" } else { "Uint" }, width, expr)
         }
         ValueType::Int { width, signed } => format!("pbTrunc({}, {}, {})", expr, width, signed),
         ValueType::Float { width: 32 } => format!("Math.fround({})", expr),
@@ -176,9 +176,9 @@ impl ExprLang for Scope<'_, TypeScript> {
         if algo == Checksum::Crc64 { format!("pbI({})", sum) } else { format!("BigInt({})", sum) }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
         let v = match field {
-            Some((_, f)) => format!("pb_last.{}", ident(f)),
+            Some(f) => format!("pb_last.{}", ident(&f.name)),
             None => "pb_last".into(),
         };
         match ty {
@@ -186,6 +186,10 @@ impl ExprLang for Scope<'_, TypeScript> {
             Ty::Float => format!("Number({})", v),
             Ty::Bool => v,
         }
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        view(format!("{}.{}", self.place(member), ident(&field.name)), &field.ty, ty)
     }
 
     fn param(&self, index: usize) -> String {

@@ -838,3 +838,82 @@ fn layout_shows_new_types() {
     assert!(text.contains("bool"), "{}", text);
     assert!(text.contains("scale 0.5 offset -1"), "{}", text);
 }
+
+#[test]
+fn syntax_errors_name_what_the_user_types() {
+    for (src, says) in [
+        ("packet P { a uint8 == }", "expected an expression (line 1, column 23)"),
+        ("packet P { a uint8 ? }", "`}`"),
+        ("packet P { a uint8 ? }", "`lenient`"),
+        ("packet P { b uint8[1 }", "an operator"),
+    ] {
+        let msg = error_of(src);
+        assert!(msg.contains(says), "{}: {}", src, msg);
+        for raw in ["_kw", " kw", "bracket", "bool not", "larray"] {
+            assert!(!msg.contains(raw), "{}: {}", src, msg);
+        }
+    }
+}
+
+#[test]
+fn unknown_types_list_the_built_in_ones() {
+    assert_error("packet P { a uint128 }", "float16, float32, float64, bool, varint");
+}
+
+#[test]
+fn block_comments() {
+    assert!(compile("/* a\n * b */ packet P { a /* c */ uint8, /**/ b uint8[4 /* d */ / 2] } /* e **/").is_ok());
+    assert_error("packet P { a uint8 } /* never closed", "this comment has no closing `*/`");
+}
+
+#[test]
+fn value_sets_are_checked() {
+    assert_error("packet P { a uint8 in {1, 256} }", "256 does not fit `a`");
+    assert_error("packet P { a uint8 in {} }", "expected an expression");
+    assert_error("packet P { n uint8, a uint8 in {n} }", "constant");
+    assert_error("packet P { a uint8[2] in {1, 2} }", "is not a single integer");
+}
+
+#[test]
+fn arm_ranges_are_checked() {
+    let arms = |arms: &str| format!("packet P {{ k uint32, b switch k {{ {} }} }}", arms);
+    assert!(compile(&arms("0..255 => a uint8")).is_ok());
+    assert_error(&arms("0..256 => a uint8"), "arm `a` lists more than 256 values");
+    assert_error(&arms("0..200, 300..400 => a uint8"), "arm `a` lists more than 256 values");
+    assert_error(&arms("0..0x7fffffffffffffff => a uint8"), "lists more than 256 values");
+    assert_error(&arms("5..1 => a uint8"), "the range 5..1 of arm `a` is empty");
+    assert_error(&arms("1..5 => a uint8, 5 => b uint8"), "value 5 selects both `a` and `b`");
+    assert_error(&arms("1..k => a uint8"), "must be constant integers");
+}
+
+#[test]
+fn nested_references_are_checked() {
+    let file = |body: &str| {
+        format!(
+            "const Kind uint8 {{ a = 1 }} \
+             packet H be {{ n uint8, len uint8 = sizeof(d), calc twice uint8 = n * 2, d uint8[2], s cstring }} \
+             packet P be {{ {} }}",
+            body
+        )
+    };
+    assert!(compile(&file("h H, x bytes[h.n]")).is_ok());
+    assert_error(&file("h H, x bytes[h.len]"), "`H.len` is derived or calculated");
+    assert_error(&file("h H, x bytes[h.twice]"), "`H.twice` is derived or calculated");
+    assert_error(&file("h H, x bytes[h.d]"), "`H` has no single-valued field `d`");
+    assert_error(&file("h H, x bytes[h.s]"), "`s` is a string and cannot be used in an expression");
+    assert_error(&file("h H, x bytes[h.none]"), "`H` has no single-valued field `none`");
+    assert_error(&file("h H[2], x bytes[h.n]"), "`h` is an array");
+    assert_error(&file("o uint8, h H at o, x bytes[h.n]"), "`h` is stored elsewhere (`at`)");
+    assert_error(&file("n uint8, x bytes[n.n]"), "`n` is not a nested packet");
+    assert_error(&file("k uint8, u switch k { 1 => h H, _ => r uint8 }, x bytes[u.n]"), "`u` is not a nested packet");
+    assert_error(&file("x bytes[h.n], h H"), "`h`");
+    assert_error(&file("x bytes[g.n]"), "`g`");
+    // A family's tags follow from the packet it holds.
+    assert_error(
+        "switch F be { header { tag uint8 } packet A when tag = 1 { v uint8 } } packet P be { f F, x bytes[f.tag] }",
+        "`F.tag` is derived or calculated",
+    );
+    // Categories win over fields of the same name.
+    assert!(compile(&file("Kind H, x bytes[Kind.a]")).is_ok());
+    assert_error(&file("Kind H, x bytes[Kind.n]"), "`n`");
+}

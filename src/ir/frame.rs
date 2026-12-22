@@ -214,7 +214,7 @@ impl Module {
 }
 
 /// The steps of `p` in protocol version `v`, gates resolved.
-fn steps_in(p: &Packet, v: u32) -> Vec<usize> {
+pub(crate) fn steps_in(p: &Packet, v: u32) -> Vec<usize> {
     let mut out = Vec::new();
     let mut skip = false;
     for (i, s) in p.steps.iter().enumerate() {

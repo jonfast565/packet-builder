@@ -198,10 +198,14 @@ pub fn eval(e: &TExpr, env: &Env) -> Ev {
         TExpr::Param { index } => Ev::I(env.params.get(*index).copied().unwrap_or(0)),
         TExpr::Last { field, ty } => {
             let v = match (env.last, field) {
-                (Some(Value::Struct(s)), Some((_, name))) => s.get(name),
+                (Some(Value::Struct(s)), Some(f)) => s.get(&f.name),
                 (v, None) => v,
                 _ => None,
             };
+            v.map(|v| scalar(v, *ty)).unwrap_or(if *ty == Ty::Float { Ev::F(0.0) } else { Ev::I(0) })
+        }
+        TExpr::Nested { member, field, ty } => {
+            let v = if let Value::Struct(s) = &env.values[*member] { s.get(&field.name) } else { None };
             v.map(|v| scalar(v, *ty)).unwrap_or(if *ty == Ty::Float { Ev::F(0.0) } else { Ev::I(0) })
         }
         TExpr::Len { member } => Ev::I(match &env.values[*member] {

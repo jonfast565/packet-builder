@@ -2,7 +2,7 @@
 // Lexical conveniences
 // ===============================
 WHITESPACE = _{ " " | "\t" | "\n" | "\r\n" }
-COMMENT    = _{ "//" ~ (!"\n" ~ ANY)* }
+COMMENT    = _{ ("//" ~ (!"\n" ~ ANY)*) | ("/*" ~ (!"*/" ~ ANY)* ~ "*/") }
 
 // Basic character classes
 alpha  = @{ 'a'..'z' | 'A'..'Z' }
@@ -305,7 +305,9 @@ switch_field = {
     ~ alignment? ~ window?
 }
 switch_arm = { version_range? ~ (default_arm | arm_values) ~ fat_arrow ~ identifier ~ (field_type ~ array_specifier? ~ endianness?)? }
-arm_values = { expr ~ (comma ~ expr)* }
+arm_values = { arm_value ~ (comma ~ arm_value)* }
+// One selector value, or every value from the first to the second.
+arm_value  = { expr ~ (dotdot ~ expr)? }
 
 // `length uint16 = len(payload)`: encoding computes the value; decoding
 // checks it.
@@ -318,8 +320,10 @@ derivation = { assign ~ expr ~ (placeholder_kw ~ expr)? }
 category_tag = { colon ~ category_name ~ strict_kw? }
 category_name = @{ identifier ~ ("." ~ identifier)? }
 
-// `== MAGIC` (the field always holds this value) or `in 1..255` (inclusive).
-constraint = { (eq ~ expr) | (in_kw ~ expr ~ dotdot ~ expr) }
+// `== MAGIC` (the field always holds this value), `in 1..255` (inclusive) or
+// `in {1, 2, 5}`.
+constraint = { (eq ~ expr) | (in_kw ~ value_set) | (in_kw ~ expr ~ dotdot ~ expr) }
+value_set  = { lbracket ~ expr ~ (comma ~ expr)* ~ comma? ~ rbracket }
 
 // A fixed-size integer container split into named sub-fields:
 //   flags bitfield uint8 { one u1, two u2, _ u5 }

@@ -6,7 +6,17 @@ use super::naming::{Swift, ident, scalar_type};
 use crate::generators::common::Mode;
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, NestedField, Ty, UnaryOp, ValueType, storage_for};
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("pbF({})", place),
+        Ty::Int => format!("pbI({})", place),
+    }
+}
 
 impl ExprLang for Scope<'_, Swift> {
     fn int_lit(&self, v: i64) -> String {
@@ -21,6 +31,10 @@ impl ExprLang for Scope<'_, Swift> {
         } else {
             format!("({:?} as Double)", v)
         }
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {
@@ -98,12 +112,12 @@ impl ExprLang for Scope<'_, Swift> {
         }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        let f = if ty == Ty::Float { "pbF" } else { "pbI" };
-        match field {
-            Some((_, name)) => format!("{}(pb_last.{})", f, ident(name)),
-            None => format!("{}(pb_last)", f),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pb_last", field, ty);
         }
+        let f = if ty == Ty::Float { "pbF" } else { "pbI" };
+        format!("{}(pb_last)", f)
     }
 
     fn len(&self, member: usize) -> String {

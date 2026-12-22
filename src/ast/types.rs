@@ -246,6 +246,14 @@ pub struct SwitchExpr {
     pub span: Span,
 }
 
+/// A selector value that picks an arm, or with `hi`, every value from `lo`
+/// to `hi` (`1..5 =>`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmValue {
+    pub lo: ExprNode,
+    pub hi: Option<ExprNode>,
+}
+
 /// One arm of a union.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArmExpr {
@@ -253,9 +261,9 @@ pub struct ArmExpr {
     pub versions: Option<VersionRange>,
     /// When its values change between versions (a re-declared union): the
     /// values of each range of versions (from, to, values). Empty otherwise.
-    pub by_version: Vec<(u32, u32, Vec<ExprNode>)>,
+    pub by_version: Vec<(u32, u32, Vec<ArmValue>)>,
     /// The selector values that pick this arm; None for the default (`_`).
-    pub values: Option<Vec<ExprNode>>,
+    pub values: Option<Vec<ArmValue>>,
     pub name: String,
     /// The arm's type, length and byte order; None for an empty arm.
     pub ty: Option<(TypeNode, Option<ArrayLength>, Option<Endianness>)>,
@@ -280,6 +288,8 @@ pub enum Constraint {
     Equals(ExprNode),
     /// `in lo..hi`, inclusive
     Range(ExprNode, ExprNode),
+    /// `in {a, b}`: one of these values
+    OneOf(Vec<ExprNode>),
     /// A different check per range of protocol versions: (versions,
     /// check), the latest first. Built by analysis from re-declarations.
     Versioned(Vec<(ExprNode, Constraint)>),

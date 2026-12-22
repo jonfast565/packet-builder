@@ -3,11 +3,21 @@
 use super::naming::Python;
 use crate::generators::common::Mode;
 use crate::generators::common::{Dialect, ExprLang, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, LogicOp, Ty, UnaryOp, ValueType};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, LogicOp, NestedField, Ty, UnaryOp, ValueType};
 
 /// u64 values must wrap to i64 to match the other languages.
 fn needs_wrap(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Int { width: 64, signed: false })
+}
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, super::naming::ident(&field.name));
+    match ty {
+        Ty::Float if !matches!(field.ty, ValueType::Float { .. }) => format!("float({})", place),
+        Ty::Int if needs_wrap(&field.ty) => format!("_pb_wrap({})", place),
+        _ => place,
+    }
 }
 
 impl ExprLang for Scope<'_, Python> {
@@ -139,11 +149,12 @@ impl ExprLang for Scope<'_, Python> {
         if algo == Checksum::Crc64 { format!("_pb_wrap({})", sum) } else { sum }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, _ty: Ty) -> String {
-        match field {
-            Some((_, f)) => format!("pb_last.{}", super::naming::ident(f)),
-            None => "pb_last".into(),
-        }
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        field.map_or_else(|| "pb_last".into(), |f| read_field("pb_last", f, ty))
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {

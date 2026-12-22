@@ -4,10 +4,20 @@
 use super::naming::{Cpp, i64_literal, ident, scalar_type};
 use crate::generators::common::union::held_arm;
 use crate::generators::common::{ExprLang, Mode, Scope};
-use crate::ir::{AggOp, ArithOp, Checksum, Func, Ty, UnaryOp, ValueType, storage_for};
+use crate::ir::{AggOp, ArithOp, Checksum, Func, NestedField, Ty, UnaryOp, ValueType, storage_for};
 
 fn rep(ty: Ty) -> &'static str {
     if ty == Ty::Float { "double" } else { "std::int64_t" }
+}
+
+/// Number `field` of the packet `value`, as an i64, an f64 or a bool.
+fn read_field(value: &str, field: &NestedField, ty: Ty) -> String {
+    let place = format!("{}.{}", value, ident(&field.name));
+    match ty {
+        Ty::Bool => place,
+        Ty::Float => format!("static_cast<double>({})", place),
+        Ty::Int => format!("static_cast<std::int64_t>({})", place),
+    }
 }
 
 impl ExprLang for Scope<'_, Cpp> {
@@ -17,6 +27,10 @@ impl ExprLang for Scope<'_, Cpp> {
 
     fn float_lit(&self, v: f64) -> String {
         format!("double{{{:?}}}", v)
+    }
+
+    fn nested(&self, member: usize, field: &NestedField, ty: Ty) -> String {
+        read_field(&self.place(member), field, ty)
     }
 
     fn param(&self, index: usize) -> String {
@@ -91,11 +105,11 @@ impl ExprLang for Scope<'_, Cpp> {
         }
     }
 
-    fn last(&self, field: Option<(&str, &str)>, ty: Ty) -> String {
-        match field {
-            Some((_, f)) => format!("static_cast<{}>(pb_last.{})", rep(ty), ident(f)),
-            None => format!("static_cast<{}>(pb_last)", rep(ty)),
+    fn last(&self, field: Option<&NestedField>, ty: Ty) -> String {
+        if let Some(field) = field {
+            return read_field("pb_last", field, ty);
         }
+        format!("static_cast<{}>(pb_last)", rep(ty))
     }
 
     fn len(&self, member: usize) -> String {

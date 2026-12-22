@@ -469,6 +469,14 @@
       "hex": "01 01 05",
       "version": 3,
       "encoded": "03 07 05"
-    }
+    },
+    {"name": "set of v1", "packet": "Pick", "hex": "01 10 07", "expect": {"m": 16, "body": {"kind": "magic", "value": 7}}},
+    {"name": "set of v3", "packet": "Pick", "hex": "03 30 07", "expect": {"m": 48, "body": {"kind": "magic", "value": 7}}},
+    {"name": "value of another version's set", "packet": "Pick", "hex": "03 10 07", "error_kind": "constraint", "error_path": "Pick.m"},
+    {"name": "range arm not in v1", "packet": "Pick", "hex": "01 01 07", "expect": {"body": {"kind": "other", "value": "07"}}},
+    {"name": "range arm from v2", "packet": "Pick", "hex": "02 01 0007", "expect": {"body": {"kind": "low", "value": 7}}},
+    {"name": "v1: nested fields that are not there count as 0", "packet": "Led", "hex": "01 02 aabb", "expect": {"data": "aabb", "more": "", "rest": "", "total": 2}},
+    {"name": "v2: a nested field and a nested packet appear", "packet": "Led", "hex": "02 02 01 aabb cc 01 00 dd", "expect": {"data": "aabb", "more": "cc", "rest": "dd", "total": 3}},
+    {"name": "v3: a nested length widens", "packet": "Led", "hex": "03 0002 01 aabb cc 0001 00 dd", "expect": {"data": "aabb", "more": "cc", "rest": "dd", "total": 3}}
   ]
 }

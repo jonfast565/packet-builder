@@ -6,10 +6,14 @@ use super::cursor::Cursor;
 use super::packet::PacketBuilder;
 use super::types::value_type;
 use super::versions::{VRange, value_at, version_test};
-use crate::ast::{ArrayLength, Span, SwitchExpr, TypeNode, WindowExpr};
+use crate::ast::{ArmValue, ArrayLength, Span, SwitchExpr, TypeNode, WindowExpr};
 use crate::errors::Diagnostic;
 use crate::ir::expr::{CmpOp, LogicOp, TExpr, Ty, UnaryOp, coerce};
 use crate::ir::model::{Arm, Codec, Count, Step, ValueType};
+
+/// The most selector values an arm may list, ranges included: generated code
+/// compares the selector with each.
+const MAX_ARM_VALUES: usize = 256;
 
 /// A window opened before a field and closed after it.
 pub(super) struct Window {
@@ -183,27 +187,56 @@ impl PacketBuilder<'_> {
         let latest = self.ctx.consts.latest;
         let all = VRange { from: 1, to: latest.unwrap_or(1) };
         let own = a.versions.map(|r| VRange { from: r.from.unwrap_or(1), to: r.to.unwrap_or(all.to) }).unwrap_or(all);
-        let decls: Vec<(VRange, &Vec<crate::ast::ExprNode>)> = if a.by_version.is_empty() {
+        let decls: Vec<(VRange, &Vec<ArmValue>)> = if a.by_version.is_empty() {
             vec![(own, exprs)]
         } else {
             a.by_version.iter().map(|(f, t, e)| (VRange { from: *f, to: *t }, e)).collect()
         };
         let mut out: Vec<(VRange, Vec<i64>)> = Vec::new();
         for (r, exprs) in decls {
-            let typed: Vec<TExpr> = exprs.iter().filter_map(|e| self.ctx.check_expr(e, a.span)).collect();
+            // Each value, and the end of its range.
+            let typed: Vec<(TExpr, Option<TExpr>)> = exprs
+                .iter()
+                .filter_map(|e| {
+                    let lo = self.ctx.check_expr(&e.lo, a.span)?;
+                    match &e.hi {
+                        Some(hi) => Some((lo, Some(self.ctx.check_expr(hi, a.span)?))),
+                        None => Some((lo, None)),
+                    }
+                })
+                .collect();
             for v in r.from..=r.to {
                 let mut vals = Vec::new();
-                for t in &typed {
-                    match t.const_int().or_else(|| latest.and_then(|_| value_at(t, v))) {
-                        Some(x) => vals.push(x),
-                        None => {
-                            self.ctx.diags.push(Diagnostic::new(
-                                format!("the values of arm `{}` must be constant integers", a.name),
-                                a.span,
-                            ));
-                            return out;
-                        }
+                let constant = |t: &TExpr| t.const_int().or_else(|| latest.and_then(|_| value_at(t, v)));
+                for (lo, hi) in &typed {
+                    let (Some(from), Some(to)) = (constant(lo), constant(hi.as_ref().unwrap_or(lo))) else {
+                        self.ctx.diags.push(Diagnostic::new(
+                            format!("the values of arm `{}` must be constant integers", a.name),
+                            a.span,
+                        ));
+                        return out;
+                    };
+                    if from > to {
+                        self.ctx.diags.push(Diagnostic::new(
+                            format!("the range {}..{} of arm `{}` is empty", from, to, a.name),
+                            a.span,
+                        ));
+                        return out;
                     }
+                    if to as i128 - from as i128 >= (MAX_ARM_VALUES - vals.len().min(MAX_ARM_VALUES)) as i128 {
+                        self.ctx.diags.push(
+                            Diagnostic::new(
+                                format!("arm `{}` lists more than {} values", a.name, MAX_ARM_VALUES),
+                                a.span,
+                            )
+                            .with_note(
+                                "map the range to one value in the selector: \
+                                 `switch when kind >= 1000 then 1000 otherwise kind { 1000 => ... }`",
+                            ),
+                        );
+                        return out;
+                    }
+                    vals.extend(from..=to);
                 }
                 match out.last_mut() {
                     Some((rr, last)) if *last == vals && rr.to + 1 == v => rr.to = v,
